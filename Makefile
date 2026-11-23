@@ -61,6 +61,11 @@ BL1           := $(TFA_OUT)/bl1.bin
 FIP           := $(TFA_OUT)/fip.bin
 UEFI_DIR      := $(BUILD_DIR)/uefi
 UEFI_CMDLINE  := dtb=$(BASE_DTS_NAME).dtb console=ttyAMA0 earlycon=pl011,0x1c090000 root=/dev/vda rootfstype=squashfs ro init=/init
+# UEFI_AUTOBOOT=0: startup.nsh doesn't boot Linux, so the UEFI Shell waits
+# at its prompt (for memmap, map, dmem, devices, ...); type `boot.nsh` there
+# to boot Linux. `make run-base-shell` is the shortcut. Pressing ESC at the
+# Shell's countdown is unreliable over the UART socket (doc/how_to_debug.md).
+UEFI_AUTOBOOT ?= 1
 
 all: $(AXF) $(ROOTFS_SQFS)
 
@@ -200,11 +205,27 @@ $(BL1) $(FIP) &: $(TFA_DIR)/Makefile $(EDK2_FD)
 # --- UEFI: semihosting directory (what EDK2's SemihostFs exposes) ---
 # Image (an arm64 Image is also a PE/COFF EFI app via CONFIG_EFI_STUB),
 # the dtb, and startup.nsh, which the UEFI Shell runs automatically.
-$(UEFI_DIR)/startup.nsh: $(KERNEL_IMAGE) $(BASE_DTB) Makefile
+# The UEFI_AUTOBOOT=1 startup.nsh is kept byte-identical to before: the EFI
+# stub's load address depends on it (doc/how_to_debug.md).
+# The stamp holds the UEFI_AUTOBOOT value and is rewritten only when it
+# changes, so switching modes regenerates startup.nsh.
+UEFI_MODE_STAMP := $(UEFI_DIR)/.uefi_autoboot
+
+$(UEFI_MODE_STAMP): FORCE
+	@mkdir -p $(UEFI_DIR)
+	@echo '$(UEFI_AUTOBOOT)' | cmp -s - $@ || echo '$(UEFI_AUTOBOOT)' > $@
+
+$(UEFI_DIR)/startup.nsh: $(KERNEL_IMAGE) $(BASE_DTB) Makefile $(UEFI_MODE_STAMP)
 	mkdir -p $(UEFI_DIR)
 	cp $(KERNEL_IMAGE) $(UEFI_DIR)/Image
 	cp $(BASE_DTB) $(UEFI_DIR)/
+ifeq ($(UEFI_AUTOBOOT),0)
+	printf 'echo "startup.nsh: UEFI_AUTOBOOT=0, staying in the UEFI Shell (type boot.nsh to boot Linux)"\r\n' > $@
+	printf 'echo "startup.nsh: launching Linux EFI stub"\r\nImage $(UEFI_CMDLINE)\r\n' > $(UEFI_DIR)/boot.nsh
+else
 	printf 'echo "startup.nsh: launching Linux EFI stub"\r\nImage $(UEFI_CMDLINE)\r\n' > $@
+	rm -f $(UEFI_DIR)/boot.nsh
+endif
 
 # --- Rootfs ---
 # busybox-static squashfs; rootfs/init mounts debugfs, runs
@@ -274,6 +295,17 @@ BASE_BWA_FVP_ARGS = $(BASE_COMMON_ARGS) -a $(BASE_AXF) \
 run-base: base
 	FVP_Base_RevC-2xAEMvA $(BASE_FVP_ARGS) $(BASE_EXTRA)
 
+# run-base, but the UEFI Shell waits at its prompt instead of booting Linux,
+# and you type into UART0 in this same terminal (script/uart_console.py:
+# the model's output goes to SHELL_LOG; Ctrl-] quits and stops the model).
+# Press Enter once first: the first keystroke can be lost. boot.nsh boots Linux.
+SHELL_LOG := $(BUILD_DIR)/run_base_shell.log
+
+run-base-shell:
+	$(MAKE) base UEFI_AUTOBOOT=0
+	python3 script/uart_console.py --log $(SHELL_LOG) -- \
+	  FVP_Base_RevC-2xAEMvA $(BASE_FVP_ARGS) $(BASE_EXTRA)
+
 # Same, plus an Iris debug server. With -I and no -R the model does NOT
 # run until a client drives it — model.run() on an async connection, or
 # cpu.step() on a synchronous one (see doc/README.md).
@@ -293,4 +325,4 @@ clean:
 distclean: clean
 	rm -rf $(BUILD_DIR)
 
-.PHONY: all base base-bwa run run-base run-base-debug run-base-bwa run-base-bwa-debug clean distclean
+.PHONY: all base base-bwa run run-base run-base-shell run-base-debug run-base-bwa run-base-bwa-debug clean distclean FORCE
