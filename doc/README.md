@@ -5,7 +5,7 @@ boot-wrapper-aarch64 + busybox squashfs rootfs) and booted SMP on two
 Arm FVPs, either directly via boot-wrapper or through the standard
 firmware stack (TF-A + UEFI/EDK2). Once up, the kernel's own `function` ftrace tracer is driven
 across every online CPU. Sibling of
-[`../arm_bare_metal_multi`](../arm_bare_metal_multi) (bare-metal PSCI
+[`../arm_bare_metal_multi`](../../arm_bare_metal_multi) (bare-metal PSCI
 CPU_ON). That project debugs boot from *outside* via Iris; this one
 exercises the kernel's own tracing from *inside* a running kernel.
 
@@ -60,7 +60,7 @@ is still available as `make base-bwa` / `make run-base-bwa` /
 | PSCI | boot-wrapper v0.1 | boot-wrapper v0.1 | TF-A BL31 v1.1 |
 | DTB | FVP-shipped `foundation-platform.dts` | `dts/fvp-base-revc-2core.dts` (trimmed upstream) | same, passed as `dtb=` to the EFI stub |
 | Kernel entry | raw `Image` | raw `Image` | `Image` as an EFI app (EFI stub) |
-| Iris debug | no | yes (`run-base-bwa-debug`, port 7100) | `run-base-debug`, port 7100 (wired up, not yet exercised) |
+| Iris debug | no | yes (`run-base-bwa-debug`, port 7100) | yes (`run-base-debug`, port 7100; 2-core boot to `/init` under Iris, 2026-11-23) |
 | SMP boot | verified (4 CPUs) | verified (2 CPUs) | verified (2 CPUs) |
 | ftrace capture | 0 entries, by hand over UART (see below); not re-run with `ftrace_test.sh` | **PASS on both CPUs** (2026-11-16, re-checked 2026-11-17) | **PASS on both CPUs** (2026-11-17) |
 
@@ -76,8 +76,14 @@ Kernel `Image` and rootfs are shared by all targets.
 | `rootfs/ftrace_test.sh` | non-interactive ftrace capture on every online CPU; prints `FTRACE_CPU<n> entries=… overrun=…`, `FTRACE_RESULT PASS\|FAIL`, `FTRACE_DONE` |
 | `script/0_env_var_setup.sh` | PATH for both FVPs, ipython3, no-root dtc/flex/bison |
 | `script/1_run_base_ftrace.sh` | regression run of the Base RevC 2-core target: `BOOT=uefi` (default) or `BOOT=bwa` |
+| `script/2_iris_step_to_init.py` | steps a `run-base-debug` model from reset to `Run /init` with both cores interleaved; prints boot milestones |
+| `script/3_iris_break_tfa.py` | runs a `run-base-debug` model to a TF-A symbol or raw address (default `bl31_entrypoint`) and leaves cpu0 halted there; `--space Hyp` to stop in BL33, `--step N` for the step size; prints EL3/EL2 state |
+| `script/4_iris_find_efi_stub.py` | finds where EDK2 loaded the kernel `Image` and the runtime address of the EFI stub entry (`__efistub_efi_pe_entry`), for `3_iris_break_tfa.py … --space Hyp` |
+| `script/iris_targets.py` | importable functions behind the numbered scripts: `run_to()`, `show_regs()`, `step_to_init()`, `find_efi_stub()`, `uart_tail()`; use them in an `ipython3 -i script/Iris_connect.py` session to mix target jumps with manual stepping |
+| `script/Iris_connect.py` | Iris client for `run-base-debug` / `run-base-bwa-debug`: synchronous connection on port 7100, `cpu0`/`cpu1` targets, `halt_all`/`resume_all`/`step_all`/`step_interleaved`/`dump_mem` helpers (copied from `../arm_bare_metal_multi`) |
 | `doc/run_base_2core_ftrace.log` | reference log from a passing boot-wrapper run |
 | `doc/run_uefi_2core_ftrace.log` | reference log from a passing UEFI run (ANSI escapes stripped) |
+| `doc/how_to_debug.md` | Iris debug workflow and `iris.debug` API cheat sheet (copied from `../arm_bare_metal_multi`, with notes for this project) |
 
 ## UEFI boot flow (Base RevC default: `run-base`, verified 2026-11-17)
 
@@ -229,11 +235,30 @@ on `nc localhost 5000`.
 Same model and args plus `-I --iris-port 7100`. With `-I` and no `-R`,
 the model does **not** run until a client drives it: `model.run()` on an
 async connection, or `cpu.step()` on a synchronous one. Connection
-helpers and the `ipython3` setup are shared with
-[`../arm_bare_metal_multi`](../arm_bare_metal_multi) (`script/Iris_connect.py`,
-`doc/how_to_debug.md`). Foundation Platform has no Iris server.
-`make run-base-debug` adds the same Iris flags to the UEFI flow; that
-combination has not been exercised yet.
+helpers are in [`script/Iris_connect.py`](../script/Iris_connect.py)
+and the workflow and API cheat sheet are in [`how_to_debug.md`](how_to_debug.md)
+(both copied from [`../arm_bare_metal_multi`](../../arm_bare_metal_multi)).
+Foundation Platform has no Iris server.
+
+```bash
+# terminal 1
+source script/0_env_var_setup.sh
+make run-base-debug > build/run_base_debug.log 2>&1   # UEFI flow (or run-base-bwa-debug); waits for a client
+# terminal 2
+source script/0_env_var_setup.sh
+ipython3 -i script/Iris_connect.py build/run_base_debug.log   # cpu0/cpu1 halted; iris_targets loaded
+# then e.g. run_to("bl31_entrypoint"); show_regs(); step_to_init(); or step_interleaved(10**8) by hand
+# or, non-interactive: python3 script/2_iris_step_to_init.py <fvp_log>
+```
+
+The `-debug` targets also pass `$(BASE_EXTRA)`, the same as their non-debug
+counterparts (e.g. `BASE_EXTRA="-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE"`).
+`make run-base-debug` adds the same Iris flags to the UEFI flow.
+`script/2_iris_step_to_init.py` steps it from reset to `Run /init` with
+both CPUs online (about 104 s wall time, verified 2026-11-23). Each
+`cpu.step()` runs only its own core, so the cores have to be stepped
+alternately (`step_interleaved()`); stepping cpu0 alone leaves cpu1
+offline. Details and caveats are in [`how_to_debug.md`](how_to_debug.md).
 
 ## Boot flow (Base RevC, 2 cores, boot-wrapper: `run-base-bwa`)
 

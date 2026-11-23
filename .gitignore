@@ -6,3 +6,6 @@ build/
 *.o
 # Host busybox-static copy (rule in Makefile)
 rootfs/bin/busybox
+# Python bytecode (script/*.py)
+__pycache__/
+*.pyc

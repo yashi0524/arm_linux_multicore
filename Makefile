@@ -278,13 +278,13 @@ run-base: base
 # run until a client drives it — model.run() on an async connection, or
 # cpu.step() on a synchronous one (see doc/README.md).
 run-base-debug: base
-	FVP_Base_RevC-2xAEMvA $(BASE_FVP_ARGS) -I --iris-port $(IRIS_PORT)
+	FVP_Base_RevC-2xAEMvA $(BASE_FVP_ARGS) -I --iris-port $(IRIS_PORT) $(BASE_EXTRA)
 
 run-base-bwa: base-bwa
 	FVP_Base_RevC-2xAEMvA $(BASE_BWA_FVP_ARGS) $(BASE_EXTRA)
 
 run-base-bwa-debug: base-bwa
-	FVP_Base_RevC-2xAEMvA $(BASE_BWA_FVP_ARGS) -I --iris-port $(IRIS_PORT)
+	FVP_Base_RevC-2xAEMvA $(BASE_BWA_FVP_ARGS) -I --iris-port $(IRIS_PORT) $(BASE_EXTRA)
 
 clean:
 	rm -f $(DTB) $(ROOTFS_SQFS) $(AXF) $(BASE_DTB) $(BASE_AXF)
