@@ -105,11 +105,16 @@ def resolve(target, image="bl31"):
 
 
 def run_to(target, space=None, step=1_000_000, image="bl31",
-           max_instructions=3_000_000_000, cpu=None):
+           max_instructions=3_000_000_000, cpu=None, progress=10):
     """Step `cpu` (default cpu0) until its PC == target, using a breakpoint
     in memory space `space` (default: the core's current space). Continues
     from the current state. Returns True if reached; the breakpoint is
     removed either way and the core is left halted.
+
+    Prints a progress line (wall time, instructions stepped, PC) every
+    `progress` seconds; progress=0 turns it off. Long targets are quiet
+    otherwise: e.g. BL33 entry -> EFI stub entry is ~1.85G instructions,
+    ~62 s.
 
     Only one core is stepped: fine through TF-A and EDK2 (cpu1 is powered
     off until Linux's PSCI CPU_ON), not for Linux SMP code."""
@@ -124,12 +129,18 @@ def run_to(target, space=None, step=1_000_000, image="bl31",
     except ValueError as e:
         raise ValueError(f"{e}; memory spaces: {sorted(cpu.memory_spaces_by_name)}") from e
     hit = False
+    ic0 = cpu.get_instruction_count()
+    t0 = t_last = time.time()
     try:
         for _ in range(max(1, max_instructions // step)):
             _guarded(cpu.step, count=step)       # a hit breakpoint ends the step early
             if cpu.get_pc() == addr:
                 hit = True
                 break
+            if progress and time.time() - t_last >= progress:
+                t_last = time.time()
+                print(f"  ... {t_last - t0:5.0f}s  +{(cpu.get_instruction_count() - ic0) / 1e6:6.0f}M insn"
+                      f"  PC={cpu.get_pc():#x}  (still running to {addr:#x})", flush=True)
     finally:
         try:
             cpu.remove_bpt(bpt.number)
@@ -181,15 +192,21 @@ MILESTONES = [
 
 
 def step_to_init(stop="Run /init as init process", chunk=20_000_000, slice_=1_000_000,
-                 wall_limit=1500, milestones=MILESTONES, log=None):
+                 wall_limit=1500, milestones=MILESTONES, log=None, progress=10):
     """Step both cores interleaved (so Linux SMP bring-up works) until `stop`
     appears on the UART, printing each milestone as it appears. Only UART
     output produced AFTER this call starts counts, so it works from any
     point, including after an earlier run in the same boot. Returns True
-    if `stop` was seen."""
+    if `stop` was seen.
+
+    Between milestones, prints a progress line (wall time, instructions per
+    core, PCs, last UART line) every `progress` seconds; progress=0 turns
+    it off. The longest quiet stretch is "SMP up" -> /init, ~40 s (kernel
+    time ~0.07 s -> ~19.9 s under stepping)."""
     halt_all()
     start = len(_log_text(log))
     seen, total, t0 = set(), 0, time.time()
+    t_last = t0
     print(f"start: cpu0 PC={cpu0.get_pc():#x} cpu1 PC={cpu1.get_pc():#x}", flush=True)
     while time.time() - t0 < wall_limit:
         _guarded(step_interleaved, chunk, chunk=slice_)
@@ -202,8 +219,15 @@ def step_to_init(stop="Run /init as init process", chunk=20_000_000, slice_=1_00
                 print(f"[{time.time() - t0:6.1f}s +{total / 1e6:7.0f}M insn/core] {label}: "
                       f"cpu0 PC={cpu0.get_pc():#x} cpu1 PC={cpu1.get_pc():#x} | {line[:110]}",
                       flush=True)
+                t_last = time.time()
         if stop in new:
             break
+        if progress and time.time() - t_last >= progress:
+            t_last = time.time()
+            last = next((l.strip() for l in reversed(new.splitlines()) if l.strip()), "")
+            print(f"  ... {t_last - t0:6.1f}s +{total / 1e6:7.0f}M insn/core  "
+                  f"cpu0 PC={cpu0.get_pc():#x} cpu1 PC={cpu1.get_pc():#x} | {last[:70]}",
+                  flush=True)
     else:
         print("WALL LIMIT reached", flush=True)
     print(f"icount: cpu0={cpu0.get_instruction_count()} cpu1={cpu1.get_instruction_count()}; "

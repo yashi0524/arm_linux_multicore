@@ -78,9 +78,9 @@ ipython3 -i script/Iris_connect.py build/run_base_debug.log
 
 | Function | Does | CLI wrapper |
 |---|---|---|
-| `run_to(target, space=None, step=1_000_000, image="bl31")` | runs cpu0 to a symbol (resolved with `nm` on a TF-A image) or address, using a breakpoint in `space`. Returns `True` if reached; removes the breakpoint | `3_iris_break_tfa.py` |
+| `run_to(target, space=None, step=1_000_000, image="bl31", progress=10)` | runs cpu0 to a symbol (resolved with `nm` on a TF-A image) or address, using a breakpoint in `space`. Returns `True` if reached; removes the breakpoint. Prints a progress line every `progress` s (0 = off); BL33 → EFI stub entry takes ~62 s | `3_iris_break_tfa.py` |
 | `show_regs(regs=…, code_bytes=16)` | prints registers by name plus the bytes at PC; returns a dict | (part of `3_`) |
-| `step_to_init(stop="Run /init as init process", chunk=20M, slice_=1M)` | steps both cores interleaved, printing boot milestones, until `stop` appears on the UART. Only output produced after the call starts counts | `2_iris_step_to_init.py` |
+| `step_to_init(stop="Run /init as init process", chunk=20M, slice_=1M, progress=10)` | steps both cores interleaved, printing boot milestones, until `stop` appears on the UART. Only output produced after the call starts counts. Between milestones, prints a progress line (PCs, last UART line) every `progress` s (0 = off); from the EFI stub entry, `/init` takes ~47 s | `2_iris_step_to_init.py` |
 | `find_efi_stub()` | returns `(load_base, entry, symbol)` for the EFI stub; leaves the model past the entry | `4_iris_find_efi_stub.py` |
 | `uart_tail(n=4, prefixes=None)` | prints the last UART lines | |
 | `set_uart_log(path)` | where the FVP's stdout is being written (needed by the UART functions); set for you from `Iris_connect.py`'s argument | |
