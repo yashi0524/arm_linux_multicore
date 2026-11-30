@@ -75,7 +75,7 @@ Measured 2026-11-23 to 11-30.
 | Output | stdout (redirect it to keep a log) | `build/run_base_shell.log`; also shown in the terminal | stdout; redirect to a log for `uart_tail()` / `step_to_init()` |
 | How it ends | never: Ctrl-C (or `BASE_EXTRA="-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE"`) | Ctrl-] (Ctrl-C goes to the UART and prints a reminder) | Ctrl-C in the model's terminal; `model.release()` in ipython |
 | Time to `Run /init` | 16.5 s | 69 s with commands typed (Shell wait + `memmap` + `boot.nsh`) | about 110 s from reset (`run_to` EFI stub 62 s + `step_to_init` 47 s) |
-| EFI stub at `0xf6441578` | yes (normal `startup.nsh`) | **no**: the kernel loads elsewhere (`boot.nsh` path) | yes, stop there with `run_to(0xf6441578, space="Hyp")` |
+| EFI stub at `0xf6441578` | yes (normal `startup.nsh`) | not measured free-running; under Iris the same no-boot path loaded it at the same address (see below) | yes, stop there with `run_to(0xf6441578, space="Hyp")` |
 | Use it for | a normal boot; the BusyBox shell; the ftrace test | `memmap`, `map`, `devices`, `dmem` at the UEFI Shell | breakpoints, registers and memory from reset through Linux SMP bring-up |
 
 - `run-base-shell` writes the no-boot `startup.nsh` (`UEFI_AUTOBOOT=0`).
@@ -83,8 +83,81 @@ Measured 2026-11-23 to 11-30.
   `0xf6441578` address still holds there.
 - The boot-wrapper flow has `run-base-bwa` and `run-base-bwa-debug`, with
   no UEFI and so no `-shell` variant.
-- `make run-base-debug UEFI_AUTOBOOT=0` (Shell prompt under Iris) is
-  possible but not tested.
+- `make run-base-debug UEFI_AUTOBOOT=0` (Shell prompt under Iris) works.
+  It has no target of its own, since `run-base-shell` covers interactive
+  Shell use. Verified 2026-11-30, driven from Iris:
+  - `step_to_init(stop="staying in the UEFI Shell")` reached the prompt
+    after 1.84G instructions (52 s). Don't wait for text near the end of
+    that line: the Shell wraps output at 80 columns.
+  - The prompt held through 500M more instructions with no typing.
+  - Typing over port 5000 works only while the model is stepped. Sending
+    one character, then `cpu0.step(count=2_000_000)`, ran `memmap` in
+    full.
+  - After `boot.nsh`, `find_efi_stub()` found load base `0xf4950000` and
+    entry `0xf6441578`, the same as the normal flow, even with `memmap`
+    run first. `step_to_init()` then reached `/init` with both CPUs (129 s
+    in total).
+  - Linux's `Kernel code` in `/proc/iomem` (e.g. `f1c10000`) is where the
+    stub relocates the kernel, not the PE load base. Don't compare the two.
+
+### Make variables (set on the command line; no Makefile edits)
+
+Everything a test needs to change goes on the `make` command line, e.g.
+`make run-base UEFI_SHELL_CMDS='memmap' BASE_EXTRA="-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE"`.
+`run-base-shell` passes them on to its inner `make base` as well.
+
+**Run-time variables** (safe to change from one run to the next):
+
+| Variable | Default | Used by | Effect |
+|---|---|---|---|
+| `UEFI_AUTOBOOT` | `1` | `base`, `run-base`, `run-base-debug` (`run-base-shell` always sets `0`) | `1`: `startup.nsh` boots Linux. `0`: it only prints a line, the Shell waits at `Shell>`, and the boot commands go into `boot.nsh`. Anything else is rejected |
+| `UEFI_SHELL_CMDS` | empty | the same | UEFI Shell commands separated by `;`, which `startup.nsh` runs first, e.g. `'map;memmap;dmem 0x88000000 0x40'`. The output lands in the log |
+| `UEFI_CMDLINE` | `dtb=fvp-base-revc-2core.dtb console=ttyAMA0 earlycon=pl011,0x1c090000 root=/dev/vda rootfstype=squashfs ro init=/init` | the same | The kernel command line in `startup.nsh` / `boot.nsh`. Keep `dtb=…`: without it the kernel gets no device tree (ACPI is off) |
+| `BASE_EXTRA` | empty | every `run-base*` target | Extra FVP arguments appended to the command, e.g. `-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE` to exit after the ftrace test |
+| `IRIS_PORT` | `7100` | `run-base-debug`, `run-base-bwa-debug` | The Iris server port. Give `Iris_connect.py` the same value through the environment: `IRIS_PORT=7101 ipython3 -i script/Iris_connect.py <log>`. The hint line includes it |
+| `SHELL_LOG` | `build/run_base_shell.log` | `run-base-shell` | Where `uart_console.py` writes the model's output |
+
+- **Changing `UEFI_AUTOBOOT`, `UEFI_SHELL_CMDS` or `UEFI_CMDLINE`
+  regenerates `startup.nsh`.** The stamp
+  `build/uefi/.startup_nsh_config` records the current values. With all
+  three at their defaults, `startup.nsh` is byte-identical to the file the
+  `0xf6441578` address was measured with. Whether `UEFI_SHELL_CMDS` or a
+  different `UEFI_CMDLINE` moves the stub isn't measured; check with
+  `find_efi_stub()`. (`memmap` typed at the prompt before `boot.nsh` did
+  not move it.)
+- **Don't put single quotes in these values**: the recipes quote them
+  with `'…'`. `%` is fine.
+- To change any other model parameter, add `-C name=value` to
+  `BASE_EXTRA`. Whether a later `-C` overrides the same parameter already
+  in the command isn't tested. The core count is not a run-time knob: the
+  dts, TF-A's build flags and `NUM_CORES` all assume 2 cores.
+
+**Build-time variables** (pinned; changing them means a rebuild and
+usually `make clean` or `distclean` first, because the rules don't track
+them):
+
+| Variable | Default | What it pins |
+|---|---|---|
+| `KERNEL_VER` | `6.8.12` | the kernel tarball and tree under `build/` |
+| `TFA_TAG` | `v2.15.0` | the TF-A clone (only cloned if `build/tf-a` is missing) |
+| `EDK2_SHA`, `EDK2_PLAT_SHA` | see Makefile | the EDK2 and edk2-platforms checkouts (fetched only if missing) |
+| `EDK2_BUILD` | `RELEASE` | the EDK2 build type. `DEBUG` builds a separate FD and a new FIP; not tested here |
+
+**Not configurable without editing the Makefile:** the boot-wrapper
+flows' kernel command line (`--with-cmdline` in the `$(AXF)` and
+`$(BASE_AXF)` rules), and the Foundation `make run`'s arguments. Neither is
+used by the three targets above.
+
+**Script arguments:**
+
+| Script | Arguments |
+|---|---|
+| `Iris_connect.py` | `[uart_log]` (for the UART helpers); env `IRIS_PORT` (default 7100) |
+| `uart_console.py` | `--log FILE` (required), `--port N` (UART0 telnet port; default: read from the model's `terminal_0: Listening … on port N` line, normally 5000, and the next free port if 5000 is taken), `--host` (`localhost`), `--timeout S` (wait for the port, 60), then `-- <model command>` |
+| `1_run_base_ftrace.sh` | `[log_file] [timeout_s]` (default `build/run_base_ftrace.log`, 1200 s); env `BOOT=uefi\|bwa` |
+| `2_iris_step_to_init.py` | `<uart_log> [chunk] [slice]` (defaults 20M, 1M instructions) |
+| `3_iris_break_tfa.py` | `<uart_log> [symbol\|0xADDR] [bl1\|bl2\|bl31] [--space NAME] [--step N]` (defaults `bl31_entrypoint`, `bl31`, current space, 1M) |
+| `4_iris_find_efi_stub.py` | `<uart_log>` |
 
 ## Interactive session: `iris_targets`
 
@@ -310,14 +383,18 @@ another way. Verified earlier with `memmap`, then `boot.nsh` to
   characters under fast input (see `README.md`, "the PL011 input
   overrun").
 
-**Scripted:** put the commands in `startup.nsh`, ahead of the `Image`
-line, and their output lands in the log. `startup.nsh` is generated by
-the Makefile's `$(UEFI_DIR)/startup.nsh` rule (the `printf` in the
-`UEFI_AUTOBOOT=1` branch). Changing it changes the EFI stub's load
-address. Tested by
-pointing `cluster0.cpu{0,1}.semihosting-cwd` at a scratch copy of
-`build/uefi` whose `startup.nsh` was `map`, `memmap`, `devices`,
-`dmem 0x88000000 0x40`. All four ran.
+**Scripted:** pass the commands in `UEFI_SHELL_CMDS`, separated by `;`.
+`startup.nsh` runs them before booting, and their output lands in the
+log; there's no need to edit the Makefile:
+
+```
+make run-base UEFI_SHELL_CMDS='map;memmap;devices;dmem 0x88000000 0x40' \
+  BASE_EXTRA="-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE" > build/shell_cmds.log 2>&1
+```
+
+The next run without the variable restores the default `startup.nsh`.
+All four commands were first checked with a scratch copy of `build/uefi`
+(via `cluster0.cpu{0,1}.semihosting-cwd`) whose `startup.nsh` held them.
 
 What they showed:
 

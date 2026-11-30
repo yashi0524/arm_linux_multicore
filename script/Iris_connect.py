@@ -34,7 +34,7 @@ sys.path.insert(0, IRIS_PYTHON_PATH)
 from iris.debug.Model import NewNetworkModel  # noqa: E402
 
 HOST = "localhost"
-PORT = 7100
+PORT = int(os.environ.get("IRIS_PORT", "7100"))  # match `make ... IRIS_PORT=N`
 SIM_NAME = "FVP_Base_RevC_2xAEMvA"
 
 model = NewNetworkModel(host=HOST, port=PORT, timeoutInMs=10000, synchronous=True)

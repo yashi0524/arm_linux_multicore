@@ -18,6 +18,7 @@ terminal that runs it can't type into the UART (doc/how_to_debug.md).
 """
 import argparse
 import os
+import re
 import select
 import signal
 import socket
@@ -33,18 +34,33 @@ REMINDER = b"\r\n[uart_console: Ctrl-C was sent to the UART. Ctrl-] quits.]\r\n"
 REMINDER_GAP = 5.0  # seconds: don't repeat the reminder more often than this
 
 
+LISTEN_RE = re.compile(rb"terminal_0: Listening for serial connection on port (\d+)")
+
+
 def wait_for_port(proc, log, host, port, timeout):
-    """Connect once the model is listening. The port accepts one
-    connection only, so this is the one we keep."""
+    """Connect once the model is listening, and return (socket, port).
+
+    With port=None, the port is read from the model's own
+    "terminal_0: Listening for serial connection on port N" line: if 5000
+    is taken (e.g. another model is still running), the FVP picks another
+    port, and connecting to 5000 would reach the wrong model.
+    The port accepts one connection only, so this is the one we keep."""
     t0 = time.time()
     while time.time() - t0 < timeout:
         if proc.poll() is not None:
             sys.exit(f"model exited (status {proc.returncode}) before its UART port opened; see {log}")
+        if port is None:
+            with open(log, "rb") as f:
+                m = LISTEN_RE.search(f.read())
+            if not m:
+                time.sleep(0.1)
+                continue
+            port = int(m.group(1))
         try:
-            return socket.create_connection((host, port), timeout=1)
+            return socket.create_connection((host, port), timeout=1), port
         except OSError:
             time.sleep(0.1)
-    sys.exit(f"UART port {port} didn't open within {timeout} s; see {log}")
+    sys.exit(f"UART port {port if port else '(not announced yet)'} didn't open within {timeout} s; see {log}")
 
 
 def relay(sock, proc):
@@ -90,7 +106,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--log", required=True, help="file for the model's stdout/stderr")
     ap.add_argument("--host", default="localhost")
-    ap.add_argument("--port", type=int, default=5000, help="UART0 telnet port (bp.terminal_0)")
+    ap.add_argument("--port", type=int, default=None,
+                    help="UART0 telnet port (default: read from the model's log, normally 5000)")
     ap.add_argument("--timeout", type=float, default=60, help="seconds to wait for the port")
     ap.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the model command line")
     a = ap.parse_args()
@@ -107,8 +124,8 @@ def main():
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                             start_new_session=True)
     print(f"model started (pid {proc.pid}); full log: {a.log}", flush=True)
-    sock = wait_for_port(proc, a.log, a.host, a.port, a.timeout)
-    print(f"connected to UART0 on port {a.port}. Ctrl-] quits and stops the model.\r", flush=True)
+    sock, port = wait_for_port(proc, a.log, a.host, a.port, a.timeout)
+    print(f"connected to UART0 on port {port}. Ctrl-] quits and stops the model.\r", flush=True)
 
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)

@@ -60,12 +60,21 @@ TFA_OUT       := $(TFA_DIR)/build/fvp/release
 BL1           := $(TFA_OUT)/bl1.bin
 FIP           := $(TFA_OUT)/fip.bin
 UEFI_DIR      := $(BUILD_DIR)/uefi
+# Run-time knobs: set them on the make command line, never by editing this
+# file (doc/how_to_debug.md, "Make variables"). Each of UEFI_CMDLINE,
+# UEFI_AUTOBOOT and UEFI_SHELL_CMDS regenerates startup.nsh when it changes.
+#
+# UEFI_CMDLINE: the kernel command line startup.nsh passes to the EFI stub.
 UEFI_CMDLINE  := dtb=$(BASE_DTS_NAME).dtb console=ttyAMA0 earlycon=pl011,0x1c090000 root=/dev/vda rootfstype=squashfs ro init=/init
 # UEFI_AUTOBOOT=0: startup.nsh doesn't boot Linux, so the UEFI Shell waits
 # at its prompt (for memmap, map, dmem, devices, ...); type `boot.nsh` there
 # to boot Linux. `make run-base-shell` is the shortcut. Pressing ESC at the
 # Shell's countdown is unreliable over the UART socket (doc/how_to_debug.md).
 UEFI_AUTOBOOT ?= 1
+# UEFI_SHELL_CMDS: UEFI Shell commands, separated by ';', that startup.nsh
+# runs before anything else, e.g. UEFI_SHELL_CMDS='map;memmap;dmem 0x88000000 0x40'.
+# Their output lands in the log. Empty (default) keeps startup.nsh unchanged.
+UEFI_SHELL_CMDS ?=
 
 all: $(AXF) $(ROOTFS_SQFS)
 
@@ -205,27 +214,33 @@ $(BL1) $(FIP) &: $(TFA_DIR)/Makefile $(EDK2_FD)
 # --- UEFI: semihosting directory (what EDK2's SemihostFs exposes) ---
 # Image (an arm64 Image is also a PE/COFF EFI app via CONFIG_EFI_STUB),
 # the dtb, and startup.nsh, which the UEFI Shell runs automatically.
-# The UEFI_AUTOBOOT=1 startup.nsh is kept byte-identical to before: the EFI
-# stub's load address depends on it (doc/how_to_debug.md).
-# The stamp holds the UEFI_AUTOBOOT value and is rewritten only when it
-# changes, so switching modes regenerates startup.nsh.
-UEFI_MODE_STAMP := $(UEFI_DIR)/.uefi_autoboot
+# With the defaults (UEFI_AUTOBOOT=1, no UEFI_SHELL_CMDS, default
+# UEFI_CMDLINE), startup.nsh is byte-identical to before these knobs
+# existed: the EFI stub's load address 0xf6441578 was measured with it.
+# The stamp holds all three settings and is rewritten only when one of
+# them changes, so changing any of them regenerates startup.nsh.
+UEFI_NSH_STAMP := $(UEFI_DIR)/.startup_nsh_config
+UEFI_NSH_CONFIG = autoboot=$(UEFI_AUTOBOOT) cmds=$(UEFI_SHELL_CMDS) cmdline=$(UEFI_CMDLINE)
 
-$(UEFI_MODE_STAMP): FORCE
+$(UEFI_NSH_STAMP): FORCE
+	@case '$(UEFI_AUTOBOOT)' in 0|1) ;; *) echo "UEFI_AUTOBOOT must be 0 or 1 (got '$(UEFI_AUTOBOOT)')" >&2; exit 1;; esac
 	@mkdir -p $(UEFI_DIR)
-	@echo '$(UEFI_AUTOBOOT)' | cmp -s - $@ || echo '$(UEFI_AUTOBOOT)' > $@
+	@printf '%s\n' '$(UEFI_NSH_CONFIG)' | cmp -s - $@ || printf '%s\n' '$(UEFI_NSH_CONFIG)' > $@
+	@rm -f $(UEFI_DIR)/.uefi_autoboot   # older stamp name
 
-$(UEFI_DIR)/startup.nsh: $(KERNEL_IMAGE) $(BASE_DTB) Makefile $(UEFI_MODE_STAMP)
+$(UEFI_DIR)/startup.nsh: $(KERNEL_IMAGE) $(BASE_DTB) Makefile $(UEFI_NSH_STAMP)
 	mkdir -p $(UEFI_DIR)
 	cp $(KERNEL_IMAGE) $(UEFI_DIR)/Image
 	cp $(BASE_DTB) $(UEFI_DIR)/
-ifeq ($(UEFI_AUTOBOOT),0)
-	printf 'echo "startup.nsh: UEFI_AUTOBOOT=0, staying in the UEFI Shell (type boot.nsh to boot Linux)"\r\n' > $@
-	printf 'echo "startup.nsh: launching Linux EFI stub"\r\nImage $(UEFI_CMDLINE)\r\n' > $(UEFI_DIR)/boot.nsh
-else
-	printf 'echo "startup.nsh: launching Linux EFI stub"\r\nImage $(UEFI_CMDLINE)\r\n' > $@
-	rm -f $(UEFI_DIR)/boot.nsh
-endif
+	{ cmds='$(UEFI_SHELL_CMDS)'; IFS=';'; for c in $$cmds; do printf '%s\r\n' "$$c"; done; \
+	  if [ '$(UEFI_AUTOBOOT)' = 0 ]; then \
+	    printf 'echo "startup.nsh: UEFI_AUTOBOOT=0, staying in the UEFI Shell (type boot.nsh to boot Linux)"\r\n'; \
+	  else \
+	    printf 'echo "startup.nsh: launching Linux EFI stub"\r\nImage %s\r\n' '$(UEFI_CMDLINE)'; \
+	  fi; } > $@
+	if [ '$(UEFI_AUTOBOOT)' = 0 ]; then \
+	  printf 'echo "startup.nsh: launching Linux EFI stub"\r\nImage %s\r\n' '$(UEFI_CMDLINE)' > $(UEFI_DIR)/boot.nsh; \
+	else rm -f $(UEFI_DIR)/boot.nsh; fi
 
 # --- Rootfs ---
 # busybox-static squashfs; rootfs/init mounts debugfs, runs
@@ -311,7 +326,7 @@ run-base-shell:
 # cpu.step() on a synchronous one (see doc/README.md).
 # The hint goes to the terminal (/dev/tty), so it shows even when stdout is
 # redirected to a log; with no terminal it falls back to stdout.
-IRIS_HINT = Iris server on port $(IRIS_PORT): the model waits at reset until a client steps it (this is not a hang). Connect from another terminal: ipython3 -i script/Iris_connect.py <this log>
+IRIS_HINT = Iris server on port $(IRIS_PORT): the model waits at reset until a client steps it (this is not a hang). Connect from another terminal: $(if $(filter 7100,$(IRIS_PORT)),,IRIS_PORT=$(IRIS_PORT) )ipython3 -i script/Iris_connect.py <this log>
 SHOW_IRIS_HINT = @msg='$(IRIS_HINT)'; { echo "$$msg" > /dev/tty; } 2>/dev/null || echo "$$msg"
 
 run-base-debug: base
