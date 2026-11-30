@@ -309,13 +309,20 @@ run-base-shell:
 # Same, plus an Iris debug server. With -I and no -R the model does NOT
 # run until a client drives it — model.run() on an async connection, or
 # cpu.step() on a synchronous one (see doc/README.md).
+# The hint goes to the terminal (/dev/tty), so it shows even when stdout is
+# redirected to a log; with no terminal it falls back to stdout.
+IRIS_HINT = Iris server on port $(IRIS_PORT): the model waits at reset until a client steps it (this is not a hang). Connect from another terminal: ipython3 -i script/Iris_connect.py <this log>
+SHOW_IRIS_HINT = @msg='$(IRIS_HINT)'; { echo "$$msg" > /dev/tty; } 2>/dev/null || echo "$$msg"
+
 run-base-debug: base
+	$(SHOW_IRIS_HINT)
 	FVP_Base_RevC-2xAEMvA $(BASE_FVP_ARGS) -I --iris-port $(IRIS_PORT) $(BASE_EXTRA)
 
 run-base-bwa: base-bwa
 	FVP_Base_RevC-2xAEMvA $(BASE_BWA_FVP_ARGS) $(BASE_EXTRA)
 
 run-base-bwa-debug: base-bwa
+	$(SHOW_IRIS_HINT)
 	FVP_Base_RevC-2xAEMvA $(BASE_BWA_FVP_ARGS) -I --iris-port $(IRIS_PORT) $(BASE_EXTRA)
 
 clean:

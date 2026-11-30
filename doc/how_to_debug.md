@@ -12,6 +12,11 @@ Differences for this project:
   `make run-base-bwa-debug` (boot-wrapper). Both connect with
   `Iris_connect.py`. After connecting, both cores sit at PC 0x0 (BL1 reset
   vector); cpu0 MPIDR is 0x81000000.
+- **`run-base-debug` looks hung, and that's expected.** After the
+  `FlashLoader: Loaded …` lines, the model waits at reset and prints
+  nothing until an Iris client steps it. Both debug targets print a hint
+  line saying so. It goes to the terminal (`/dev/tty`) even when the
+  output is redirected to a log, and to stdout when there's no terminal.
 - **Full 2-core boot under Iris (UEFI flow, verified 2026-11-23):**
   `../script/2_iris_step_to_init.py` steps from reset to `Run /init` with
   `step_interleaved()` and prints each milestone. Results (instructions per core
@@ -55,6 +60,31 @@ Differences for this project:
   `nokaslr` to `UEFI_CMDLINE`.
 - OS-hosted GDB (`gdbserver`) would be possible here in principle, but
   the busybox rootfs doesn't include it.
+
+## Which run target: `run-base`, `run-base-shell`, `run-base-debug`
+
+All three boot the same TF-A + UEFI flow on the 2-core Base RevC model.
+Measured 2026-11-23 to 11-30.
+
+| | `make run-base` | `make run-base-shell` | `make run-base-debug` |
+|---|---|---|---|
+| Model runs | free-running | free-running | **halted at reset** until an Iris client steps it (prints the Iris hint line) |
+| After the firmware | `startup.nsh` boots Linux | **Shell waits at `Shell>`**; type `boot.nsh` to boot Linux | `startup.nsh` boots Linux, as far as you step it |
+| Terminals | 1 to watch; typing needs a 2nd: `stty raw -echo; nc localhost 5000; stty sane` | **1**: output and typing in the same terminal (`uart_console.py`) | 2: the model, plus `ipython3 -i script/Iris_connect.py <log>` |
+| Typing into UART0 | yes, over port 5000 (one connection only) | yes, in the same terminal | not practical: the model only runs while stepped |
+| Output | stdout (redirect it to keep a log) | `build/run_base_shell.log`; also shown in the terminal | stdout; redirect to a log for `uart_tail()` / `step_to_init()` |
+| How it ends | never: Ctrl-C (or `BASE_EXTRA="-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE"`) | Ctrl-] (Ctrl-C goes to the UART and prints a reminder) | Ctrl-C in the model's terminal; `model.release()` in ipython |
+| Time to `Run /init` | 16.5 s | 69 s with commands typed (Shell wait + `memmap` + `boot.nsh`) | about 110 s from reset (`run_to` EFI stub 62 s + `step_to_init` 47 s) |
+| EFI stub at `0xf6441578` | yes (normal `startup.nsh`) | **no**: the kernel loads elsewhere (`boot.nsh` path) | yes, stop there with `run_to(0xf6441578, space="Hyp")` |
+| Use it for | a normal boot; the BusyBox shell; the ftrace test | `memmap`, `map`, `devices`, `dmem` at the UEFI Shell | breakpoints, registers and memory from reset through Linux SMP bring-up |
+
+- `run-base-shell` writes the no-boot `startup.nsh` (`UEFI_AUTOBOOT=0`).
+  The next `run-base` or `run-base-debug` restores the normal one, so the
+  `0xf6441578` address still holds there.
+- The boot-wrapper flow has `run-base-bwa` and `run-base-bwa-debug`, with
+  no UEFI and so no `-shell` variant.
+- `make run-base-debug UEFI_AUTOBOOT=0` (Shell prompt under Iris) is
+  possible but not tested.
 
 ## Interactive session: `iris_targets`
 
