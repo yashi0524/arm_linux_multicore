@@ -9,8 +9,9 @@ Used by `make run-base-shell`.
     script/uart_console.py --log build/run_base_shell.log -- FVP_Base_RevC-2xAEMvA <args>
 
 Keys: Ctrl-] quits (stops the model). Everything else, including Ctrl-C
-and ESC, goes to the UART. The console also exits when the model does
-(e.g. on a shutdown_tag).
+and ESC, goes to the UART; Ctrl-C also prints a reminder that Ctrl-]
+quits (at most once every 5 s). The console also exits when the model
+does (e.g. on a shutdown_tag).
 
 Why a separate connection at all: the model never reads its stdin, so the
 terminal that runs it can't type into the UART (doc/how_to_debug.md).
@@ -27,6 +28,9 @@ import time
 import tty
 
 QUIT = 0x1d  # Ctrl-]
+CTRL_C = 0x03
+REMINDER = b"\r\n[uart_console: Ctrl-C was sent to the UART. Ctrl-] quits.]\r\n"
+REMINDER_GAP = 5.0  # seconds: don't repeat the reminder more often than this
 
 
 def wait_for_port(proc, log, host, port, timeout):
@@ -46,6 +50,7 @@ def wait_for_port(proc, log, host, port, timeout):
 def relay(sock, proc):
     fd_in, fd_out = sys.stdin.fileno(), sys.stdout.fileno()
     sock.setblocking(False)
+    last_reminder = 0.0
     while True:
         r, _, _ = select.select([fd_in, sock], [], [], 0.5)
         if proc.poll() is not None:
@@ -63,6 +68,11 @@ def relay(sock, proc):
             if not data or QUIT in data:
                 return "Ctrl-]"
             sock.sendall(data)
+            # Ctrl-C is passed through (it works in the Linux shell), but at
+            # the UEFI Shell it does nothing visible, so say how to quit.
+            if CTRL_C in data and time.time() - last_reminder >= REMINDER_GAP:
+                last_reminder = time.time()
+                os.write(fd_out, REMINDER)
 
 
 def stop(proc):

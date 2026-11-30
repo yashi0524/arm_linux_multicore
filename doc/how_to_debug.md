@@ -253,8 +253,10 @@ it.
 
 - **Ctrl-] quits.** It restores the terminal and stops the model.
   Everything else, including Ctrl-C and ESC, goes to the UART, so Ctrl-C
-  works in the Linux shell. The console also exits when the model does,
-  e.g. on a `shutdown_tag`.
+  works in the Linux shell. At the UEFI Shell, Ctrl-C does nothing visible,
+  so the console also prints `[uart_console: Ctrl-C was sent to the UART.
+  Ctrl-] quits.]`, at most once every 5 s. The console also exits when the
+  model does, e.g. on a `shutdown_tag`.
 - **The first keystroke can be lost** (`memmap` once arrived as `emmap`).
   Press Enter once before the first command.
 
