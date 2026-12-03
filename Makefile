@@ -310,6 +310,21 @@ BASE_BWA_FVP_ARGS = $(BASE_COMMON_ARGS) -a $(BASE_AXF) \
 run-base: base
 	FVP_Base_RevC-2xAEMvA $(BASE_FVP_ARGS) $(BASE_EXTRA)
 
+# Run existing binaries without building: deliberately NO prerequisites, so
+# make never writes to the files it runs (a copied or read-only bundle works).
+# Point them elsewhere with BL1= FIP= UEFI_DIR= ROOTFS_SQFS= (BASE_AXF= and
+# ROOTFS_SQFS= for the boot-wrapper one). The build-time knobs (UEFI_CMDLINE,
+# UEFI_AUTOBOOT, UEFI_SHELL_CMDS) have no effect here: startup.nsh runs as is.
+check_files = @for f in $(1); do [ -r "$$f" ] || { echo "missing: $$f (this target doesn't build)" >&2; exit 1; }; done
+
+run-base-only:
+	$(call check_files,$(BL1) $(FIP) $(ROOTFS_SQFS) $(UEFI_DIR)/Image $(UEFI_DIR)/$(BASE_DTS_NAME).dtb $(UEFI_DIR)/startup.nsh)
+	FVP_Base_RevC-2xAEMvA $(BASE_FVP_ARGS) $(BASE_EXTRA)
+
+run-base-bwa-only:
+	$(call check_files,$(BASE_AXF) $(ROOTFS_SQFS))
+	FVP_Base_RevC-2xAEMvA $(BASE_BWA_FVP_ARGS) $(BASE_EXTRA)
+
 # run-base, but the UEFI Shell waits at its prompt instead of booting Linux,
 # and you type into UART0 in this same terminal (script/uart_console.py:
 # the model's output goes to SHELL_LOG; Ctrl-] quits and stops the model).
@@ -347,4 +362,4 @@ clean:
 distclean: clean
 	rm -rf $(BUILD_DIR)
 
-.PHONY: all base base-bwa run run-base run-base-shell run-base-debug run-base-bwa run-base-bwa-debug clean distclean FORCE
+.PHONY: all base base-bwa run run-base run-base-only run-base-bwa-only run-base-shell run-base-debug run-base-bwa run-base-bwa-debug clean distclean FORCE

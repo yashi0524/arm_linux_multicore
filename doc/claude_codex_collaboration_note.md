@@ -1,6 +1,6 @@
 # Claude Code / Codex collaboration note: file hierarchy and work split
 
-**Status: design note, written before implementation (2026-12-03).** Section 1 and 2 describe the repo as it is today. Sections 3 to 6 are the *planned* layout for splitting the work between two coding agents. Nothing in sections 3 to 6 exists yet; names marked *(proposed)* may change.
+**Status: design note, written before implementation (2026-12-03).** Section 1 and 2 describe the repo as it is today. Sections 3 to 6 are the *planned* layout for splitting the work between two coding agents. Of sections 3 to 6, only the run-only path (section 6, items 1 and 2) exists so far; names marked *(proposed)* may change.
 
 ## Contents
 
@@ -120,12 +120,23 @@ Knob variants (`UEFI_CMDLINE`, `UEFI_AUTOBOOT`, `UEFI_SHELL_CMDS`) only change `
 
 ## 6. Changes needed before Codex can run from a bundle
 
+Items 1 and 2 are **done** (2026-12-03). To run the regression from a bundle `$B`, without building or writing to it:
+
+```bash
+NOBUILD=1 BL1=$B/bl1.bin FIP=$B/fip.bin UEFI_DIR=$B/uefi ROOTFS_SQFS=$B/rootfs.squashfs \
+  script/1_run_base_ftrace.sh <log_file>
+BOOT=bwa NOBUILD=1 BASE_AXF=$B/linux-system.axf ROOTFS_SQFS=$B/rootfs.squashfs \
+  script/1_run_base_ftrace.sh <log_file>
+```
+
+Both gave `FTRACE_RESULT PASS` from a read-only bundle made with `cp -p`, with every bundle file unchanged.
+
 1. **Run-only path, with no prerequisites at all.** `script/1_run_base_ftrace.sh` runs `make base`, and `run-base` depends on `base`, so running from a bundle through them doesn't work. Checked 2026-12-03 with `make -n run-base BL1=… FIP=… UEFI_DIR=… ROOTFS_SQFS=…` against a read-only copy of the bundle. Make would:
    - write the stamp `.startup_nsh_config` into the bundle's `uefi/`. The stamp rule is `FORCE`d (runs every time), and the bundle has no stamp;
    - then, because the stamp is new, re-copy `Image` and the dtb from `build/` and regenerate `startup.nsh` in the bundle.
 
-   That changes an "immutable" bundle, or fails if it's read-only. In the same dry run `BL1`, `FIP` and the rootfs were not rebuilt, but only because freshly copied files have new timestamps. A copy that keeps old timestamps (`cp -p`) could trigger the TF-A/EDK2 rule and rebuild. So the run-only path must not depend on `base`, `startup.nsh` or the stamp: a `run-base-only` make target whose recipe is just `FVP_Base_RevC-2xAEMvA $(BASE_FVP_ARGS) $(BASE_EXTRA)` *(proposed)*, plus a `NOBUILD=1` switch in `1_run_base_ftrace.sh` that calls it *(proposed)*.
-2. **Pass artifact locations explicitly.** `BL1`, `FIP`, `UEFI_DIR` and `ROOTFS_SQFS` are make variables and can be overridden on the command line. With the run-only target they only feed `BASE_FVP_ARGS`, so no rule touches the files.
+   That changes an "immutable" bundle, or fails if it's read-only. In the same dry run `BL1`, `FIP` and the rootfs were not rebuilt, but only because freshly copied files have new timestamps. A copy that keeps old timestamps (`cp -p`) could trigger the TF-A/EDK2 rule and rebuild. So the run-only targets, `run-base-only` and `run-base-bwa-only`, have no prerequisites: they check that the files exist, then start the FVP. `NOBUILD=1` makes `1_run_base_ftrace.sh` use them.
+2. **Pass artifact locations explicitly.** `BL1`, `FIP`, `UEFI_DIR` and `ROOTFS_SQFS` are make variables and can be overridden on the command line. With the run-only targets they only feed the FVP arguments, so no rule touches the files. `1_run_base_ftrace.sh` takes them (and `BASE_AXF`) from the environment, and rejects them without `NOBUILD=1`.
 3. **Log path.** Pass a path under `regress/results/<sha>/` as the script's first argument instead of the default `build/` log.
 4. **Tool paths.** `0_env_var_setup.sh` uses `$HOME/work/0_simulator/...`. Same user and VM means it works; record the FVP version in `MANIFEST`.
 

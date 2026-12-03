@@ -81,6 +81,10 @@ Measured 2026-11-23 to 11-30.
 - `run-base-shell` writes the no-boot `startup.nsh` (`UEFI_AUTOBOOT=0`).
   The next `run-base` or `run-base-debug` restores the normal one, so the
   `0xf6441578` address still holds there.
+- `run-base-only` and `run-base-bwa-only` boot existing binaries without
+  building anything. Choose the files with `BL1`, `FIP`, `UEFI_DIR` and
+  `ROOTFS_SQFS` (boot-wrapper: `BASE_AXF` and `ROOTFS_SQFS`). `startup.nsh`
+  runs as it is, so the `UEFI_*` knobs other than `UEFI_DIR` have no effect.
 - The boot-wrapper flow has `run-base-bwa` and `run-base-bwa-debug`, with
   no UEFI and so no `-shell` variant.
 - `make run-base-debug UEFI_AUTOBOOT=0` (Shell prompt under Iris) works.
@@ -154,7 +158,7 @@ used by the three targets above.
 |---|---|
 | `Iris_connect.py` | `[uart_log]` (for the UART helpers); env `IRIS_PORT` (default 7100) |
 | `uart_console.py` | `--log FILE` (required), `--port N` (UART0 telnet port; default: read from the model's `terminal_0: Listening … on port N` line, normally 5000, and the next free port if 5000 is taken), `--host` (`localhost`), `--timeout S` (wait for the port, 60), then `-- <model command>` |
-| `1_run_base_ftrace.sh` | `[log_file] [timeout_s]` (default `build/run_base_ftrace.log`, 1200 s); env `BOOT=uefi\|bwa` |
+| `1_run_base_ftrace.sh` | `[log_file] [timeout_s]` (default `build/run_base_ftrace.log`, 1200 s); env `BOOT=uefi\|bwa`; `NOBUILD=1` runs existing binaries only, optionally chosen with `BL1`, `FIP`, `UEFI_DIR`, `ROOTFS_SQFS`, `BASE_AXF` |
 | `2_iris_step_to_init.py` | `<uart_log> [chunk] [slice]` (defaults 20M, 1M instructions) |
 | `3_iris_break_tfa.py` | `<uart_log> [symbol\|0xADDR] [bl1\|bl2\|bl31] [--space NAME] [--step N]` (defaults `bl31_entrypoint`, `bl31`, current space, 1M) |
 | `4_iris_find_efi_stub.py` | `<uart_log>` |
