@@ -1,6 +1,6 @@
 # Claude Code / Codex collaboration note: file hierarchy and work split
 
-**Status: design note, written before implementation (2026-12-03).** Section 1 and 2 describe the repo as it is today. Sections 3 to 6 are the *planned* layout for splitting the work between two coding agents. Of sections 3 to 6, only the run-only path (section 6, items 1 and 2) exists so far; names marked *(proposed)* may change.
+**Status: design note, written before implementation (2026-12-03).** Section 1 and 2 describe the repo as it is today. Sections 3 to 6 are the *planned* layout for splitting the work between two coding agents. Of sections 3 to 6, only the run-only path (section 6, items 1 and 2) and `script/5_publish_artifacts.sh` (without `variants/`) exist so far; names marked *(proposed)* may change.
 
 ## Contents
 
@@ -86,7 +86,7 @@ New items only; everything in section 1 stays.
 arm_linux_multicore/
 ├── AGENTS.md / CLAUDE.md         (proposed) shared rules for both tools; one file plus a symlink
 ├── script/
-│   ├── 5_publish_artifacts.sh    (proposed) copy build outputs to artifacts/<sha>/ + write MANIFEST
+│   ├── 5_publish_artifacts.sh    (done) copy build outputs to artifacts/<sha>/ + write MANIFEST
 │   └── 6_handoff_regress.sh      (proposed) start Codex on artifacts/<sha>/ in tmux
 ├── artifacts/                    (untracked) written by Claude Code, immutable once published
 │   └── <sha>/
@@ -100,9 +100,11 @@ arm_linux_multicore/
         └── <sha>/                summary.json, per-run logs, triage.md, codex.log
 ```
 
-`artifacts/` and `regress/results/` go into `.gitignore`. If a result should be kept, write a short summary into a committed doc on purpose.
+`artifacts/` and `regress/results/` are in `.gitignore`. If a result should be kept, write a short summary into a committed doc on purpose.
 
 ## 5. Artifact bundle contents
+
+`script/5_publish_artifacts.sh` writes the bundle (about 92 MB, `linux-system.axf` always included) and makes it read-only. It refuses a working tree with uncommitted changes and a commit that's already published. `MANIFEST` also holds each file's sha256, so `cd artifacts/<sha> && sha256sum -c --status MANIFEST` checks a bundle. Make doesn't track changes to its own build recipes (kernel config options, TF-A flags), so after changing one, rebuild that part before publishing. `variants/` isn't implemented yet.
 
 For the default UEFI boot (`BOOT=uefi`):
 

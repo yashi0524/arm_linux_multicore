@@ -79,11 +79,12 @@ Kernel `Image` and rootfs are shared by all targets.
 | `script/2_iris_step_to_init.py` | steps a `run-base-debug` model from reset to `Run /init` with both cores interleaved; prints boot milestones |
 | `script/3_iris_break_tfa.py` | runs a `run-base-debug` model to a TF-A symbol or raw address (default `bl31_entrypoint`) and leaves cpu0 halted there; `--space Hyp` to stop in BL33, `--step N` for the step size; prints EL3/EL2 state |
 | `script/4_iris_find_efi_stub.py` | finds where EDK2 loaded the kernel `Image` and the runtime address of the EFI stub entry (`__efistub_efi_pe_entry`), for `3_iris_break_tfa.py … --space Hyp` |
+| `script/5_publish_artifacts.sh` | copies the current commit's Base RevC binaries to a read-only `artifacts/<sha>/` with a `MANIFEST`; run the regression on it with `NOBUILD=1 script/1_run_base_ftrace.sh` |
 | `script/iris_targets.py` | importable functions behind the numbered scripts: `run_to()`, `show_regs()`, `step_to_init()`, `find_efi_stub()`, `uart_tail()`; use them in an `ipython3 -i script/Iris_connect.py` session to mix target jumps with manual stepping |
 | `script/Iris_connect.py` | Iris client for `run-base-debug` / `run-base-bwa-debug`: synchronous connection on port 7100, `cpu0`/`cpu1` targets, `halt_all`/`resume_all`/`step_all`/`step_interleaved`/`dump_mem` helpers (copied from `../arm_bare_metal_multi`) |
 | `doc/run_base_2core_ftrace.log` | reference log from a passing boot-wrapper run |
 | `doc/run_uefi_2core_ftrace.log` | reference log from a passing UEFI run (ANSI escapes stripped) |
-| `doc/claude_codex_collaboration_note.md` | Claude Code / Codex collaboration note: file hierarchy today (tracked/untracked), and the planned artifact/results layout for splitting work between Claude Code (build) and Codex (regression) — design note, not yet implemented |
+| `doc/claude_codex_collaboration_note.md` | Claude Code / Codex collaboration note: file hierarchy today (tracked/untracked), and the planned artifact/results layout for splitting work between Claude Code (build) and Codex (regression) — design note, partly implemented |
 | `doc/how_to_debug.md` | Iris debug workflow and `iris.debug` API cheat sheet (copied from `../arm_bare_metal_multi`, with notes for this project) |
 
 ## UEFI boot flow (Base RevC default: `run-base`, verified 2026-11-17)

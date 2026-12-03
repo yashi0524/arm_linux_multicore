@@ -9,3 +9,6 @@ rootfs/bin/busybox
 # Python bytecode (script/*.py)
 __pycache__/
 *.pyc
+# Published binary bundles (script/5_publish_artifacts.sh) and regression results
+artifacts/
+regress/results/
