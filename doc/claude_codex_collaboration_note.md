@@ -1,4 +1,4 @@
-# File hierarchy and Claude Code / Codex split
+# Claude Code / Codex collaboration note: file hierarchy and work split
 
 **Status: design note, written before implementation (2026-12-03).** Section 1 and 2 describe the repo as it is today. Sections 3 to 6 are the *planned* layout for splitting the work between two coding agents. Nothing in sections 3 to 6 exists yet; names marked *(proposed)* may change.
 
@@ -39,7 +39,7 @@ arm_linux_multicore/
     ├── how_to_debug.md           Iris debug workflow
     ├── run_base_2core_ftrace.log reference log, boot-wrapper run
     ├── run_uefi_2core_ftrace.log reference log, UEFI run
-    └── file_hierarchy.md         this file
+    └── claude_codex_collaboration_note.md   this file
 ```
 
 ## 2. Build outputs today (untracked)
