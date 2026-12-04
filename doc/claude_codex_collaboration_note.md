@@ -1,6 +1,6 @@
 # Claude Code / Codex collaboration note: file hierarchy and work split
 
-**Status: design note, written before implementation (2026-12-03).** Section 1 and 2 describe the repo as it is today. Sections 3 to 6 are the *planned* layout for splitting the work between two coding agents. Of sections 3 to 6, only the run-only path (section 6, items 1 and 2) and `script/5_publish_artifacts.sh` (without `variants/`) exist so far; names marked *(proposed)* may change.
+**Status: design note, written before implementation (2026-12-03).** Section 1 and 2 describe the repo as it is today. Sections 3 to 6 are the *planned* layout for splitting the work between two coding agents. Of sections 3 to 6, only the run-only path (section 6, items 1 and 2) `script/5_publish_artifacts.sh` (without `variants/`) and `script/6_handoff_regress.sh` exist so far; names marked *(proposed)* may change.
 
 ## Contents
 
@@ -74,9 +74,9 @@ This table covers the Base RevC flows only. The Foundation Platform flow
 |---|---|---|
 | **Claude Code** | maintains source, builds, writes the test pattern, iterates until a quick check passes, publishes a bundle | `Makefile`, `rootfs/`, `dts/`, `script/`, `build/`, `artifacts/<sha>/` |
 | **Codex** | runs the regression from a published bundle, triages failures, never touches source | `regress/results/<sha>/` only |
-| **Handoff step** *(proposed)* | starts Codex on a given bundle in `tmux` | none |
+| **Handoff step** (`script/6_handoff_regress.sh`) | starts Codex on a given bundle in `tmux` | `regress/results/<sha>/` |
 
-Reason for the split on files rather than branches: Codex's job is to run existing binaries, so what matters is what it can write, not which branch it is on. The sandbox (`workspace-write`, working directory `regress/`) makes everything else read-only to it.
+Reason for the split on files rather than branches: Codex's job is to run existing binaries, so what matters is what it can write, not which branch it is on. The sandbox (`workspace-write`, working directory `regress/results/<sha>/`) makes everything else read-only to it.
 
 ## 4. Planned hierarchy
 
@@ -87,7 +87,7 @@ arm_linux_multicore/
 ├── AGENTS.md / CLAUDE.md         (proposed) shared rules for both tools; one file plus a symlink
 ├── script/
 │   ├── 5_publish_artifacts.sh    (done) copy build outputs to artifacts/<sha>/ + write MANIFEST
-│   └── 6_handoff_regress.sh      (proposed) start Codex on artifacts/<sha>/ in tmux
+│   └── 6_handoff_regress.sh      (done) start Codex on artifacts/<sha>/ in tmux
 ├── artifacts/                    (untracked) written by Claude Code, immutable once published
 │   └── <sha>/
 │       ├── bin/                  bl1.bin, fip.bin, uefi/, rootfs.squashfs, [linux-system.axf]
@@ -144,16 +144,16 @@ Both gave `FTRACE_RESULT PASS` from a read-only bundle made with `cp -p`, with e
 
 ## 7. Rules and open questions
 
-Rules for Codex (to go into the shared instructions file):
+Rules for Codex (currently in the prompt inside `6_handoff_regress.sh`; to go into the shared instructions file):
 
-- Run the bundle's runner; the exit code and `summary.json` decide pass/fail, not Codex's reading of the log.
+- Run `6_handoff_regress.sh --run <sha>`, which boots both flows and writes `summary.json`; the exit code and `summary.json` decide pass/fail, not Codex's reading of the log.
 - Write only under `regress/results/<sha>/`. Do not edit source, `rootfs/`, `dts/`, scripts or any file in `artifacts/`.
 - Exit code 2 (timeout/panic): read the log, name the last boot stage reached, and write it to `triage.md`.
 
 Open questions:
 
 - [x] Does the FVP write anything while running (for example under the semihosting directory `UEFI_DIR`)? **No.** Checked 2026-12-03: copied `bl1.bin`, `fip.bin`, `rootfs.squashfs` and `uefi/{Image, dtb, startup.nsh}` to a scratch directory, `chmod -R a-w`, then ran `FVP_Base_RevC-2xAEMvA` directly on them (the `BASE_FVP_ARGS` arguments, those paths, `shutdown_tag=FTRACE_DONE`, no make). It reached `FTRACE_RESULT PASS` in 54 s, and every file's md5 was unchanged. A bundle can be fully read-only to Codex; only the log path must be writable.
-- [ ] Does Codex's `workspace-write` sandbox allow writes only under the working directory? Test: ask Codex to create a file in `src`-side folders and confirm it is refused.
-- [ ] Is network inside the Codex sandbox needed at all? The FVP run itself should not need it.
+- [x] Does Codex's `workspace-write` sandbox allow writes only under the working directory? **Yes**, with `/tmp` and `$TMPDIR` excluded in the settings. Checked 2026-12-03 with `codex sandbox` from `regress/results/<dir>/`: that directory was writable; `regress/results/`, `rootfs/`, `script/`, `build/`, `artifacts/`, `$HOME` and `/tmp` were refused.
+- [x] Is network inside the Codex sandbox needed at all? **No.** With network off, TCP sockets are blocked, so the FVP can't open its UART ports, but both boots still reach `FTRACE_RESULT PASS`.
 - [ ] Single instructions file (`AGENTS.md` with a `CLAUDE.md` symlink) or two files.
 - [ ] Which knob variants form the regression matrix.
