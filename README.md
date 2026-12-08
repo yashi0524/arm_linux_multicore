@@ -13,7 +13,7 @@ BOOT=bwa script/1_run_base_ftrace.sh   # same test, booted via boot-wrapper inst
 ```
 
 Full documentation: [doc/README.md](doc/README.md).
-Iris debugging (`make run-base-debug` + `script/Iris_connect.py`):
+Iris debugging (`script/2_run_base_debug_iris.sh`: starts `make run-base-debug`, waits, connects):
 [doc/how_to_debug.md](doc/how_to_debug.md).
 Build outputs (`build/`, kernel, dtb, axf, rootfs image, busybox) are not
 tracked; `make` regenerates them.

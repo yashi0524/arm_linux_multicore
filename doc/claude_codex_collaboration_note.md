@@ -32,11 +32,13 @@ arm_linux_multicore/
 ├── script/
 │   ├── 0_env_var_setup.sh        PATH for FVPs and user-local tools ($HOME-based)
 │   ├── 1_run_base_ftrace.sh      regression run: exit 0 PASS, 1 FAIL, 2 no result (timeout/panic)
-│   ├── 2_iris_step_to_init.py    Iris: step to "Run /init"
-│   ├── 3_iris_break_tfa.py       Iris: run to a TF-A symbol/address
-│   ├── 4_iris_find_efi_stub.py   Iris: locate the EFI stub entry
-│   ├── Iris_connect.py           Iris client (port from env IRIS_PORT, default 7100)
-│   ├── iris_targets.py           run_to/step_to_init/... used interactively and by the numbered scripts
+│   ├── 2_run_base_debug_iris.sh  Iris launcher (layer 4): reuse/start the DUT, wait for its port, run a client
+│   ├── run_base_debug_iris/       Iris Python layers 1-3 (each imports the one below)
+│   │   ├── run_base_debug_iris_connect.py        layer 1: connection, cpu0/cpu1 (env IRIS_HOST, IRIS_PORT)
+│   │   ├── run_base_debug_iris_targets.py        layer 2: run_to/step_to_init/...; loaded by layer 1 under ipython3 -i
+│   │   ├── run_base_debug_iris_step_to_init.py   layer 3 CLI: step to "Run /init"
+│   │   ├── run_base_debug_iris_break_tfa.py      layer 3 CLI: run to a TF-A symbol/address
+│   │   └── run_base_debug_iris_find_efi_stub.py  layer 3 CLI: locate the EFI stub entry
 │   └── uart_console.py           interactive UART console for run-base-shell
 └── doc/
     ├── README.md                 full documentation

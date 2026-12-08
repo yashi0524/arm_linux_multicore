@@ -1,11 +1,19 @@
-"""iris_targets.py — reusable "get the model to X" functions on top of
-Iris_connect's connection, for a `make run-base-debug` model (UEFI flow).
+"""run_base_debug_iris_targets.py — reusable "get the model to X" functions on top of
+run_base_debug_iris_connect's connection, for a `make run-base-debug` model (UEFI flow).
+
+Layer 2 of the run-base-debug Iris scripts.
+Layers (each calls the one below):
+    script/2_run_base_debug_iris.sh     launcher: start/reuse the DUT, wait for its port, run a client
+    run_base_debug_iris_<task>.py       one-shot CLI wrappers (step_to_init, break_tfa, find_efi_stub)
+    run_base_debug_iris_targets.py      "get the model to X" functions
+    run_base_debug_iris_connect.py      Iris connection, cpu0/cpu1, stepping helpers
+    (the .py layers live in script/run_base_debug_iris/)
 
 Interactive (mix with manual stepping freely; nothing here disconnects):
 
-    make run-base-debug > build/run_base_debug.log 2>&1 &      # terminal 1
-    ipython3 -i script/Iris_connect.py build/run_base_debug.log   # terminal 2
-    # (Iris_connect.py, run as __main__, does `from iris_targets import *`
+    script/2_run_base_debug_iris.sh       # launches/reuses the model, waits, then:
+    # = ipython3 -i script/run_base_debug_iris/run_base_debug_iris_connect.py build/run_base_debug.log
+    # (run_base_debug_iris_connect.py, run as __main__, does `from run_base_debug_iris_targets import *`
     #  and set_uart_log(<its argument>) for you)
     >>> run_to("bl31_entrypoint"); show_regs()
     >>> cpu0.step(count=1); show_regs()                        # by hand
@@ -15,8 +23,8 @@ Interactive (mix with manual stepping freely; nothing here disconnects):
     >>> model.release()                                        # when done
 
 Every function continues from wherever the model is now; none restarts it.
-The numbered scripts (2_iris_step_to_init.py, 3_iris_break_tfa.py,
-4_iris_find_efi_stub.py) are thin command-line wrappers around these.
+The run_base_debug_* scripts (run_base_debug_iris_step_to_init.py, run_base_debug_iris_break_tfa.py,
+run_base_debug_iris_find_efi_stub.py) are thin command-line wrappers around these.
 
 Stepping caveats (verified 2026-11-23, see doc/how_to_debug.md):
 - each cpu.step() runs only that core; use step_interleaved() once Linux
@@ -32,15 +40,15 @@ import struct
 import subprocess
 import time
 
-from Iris_connect import model, cpu0, cpu1, CPUS, halt_all, step_interleaved, dump_mem  # noqa: F401
-import iris.error  # on sys.path once Iris_connect is imported
+from run_base_debug_iris_connect import model, cpu0, cpu1, CPUS, halt_all, step_interleaved, dump_mem  # noqa: F401
+import iris.error  # on sys.path once run_base_debug_iris_connect is imported
 
 __all__ = ["model", "cpu0", "cpu1", "CPUS", "halt_all", "step_interleaved", "dump_mem",
            "set_uart_log", "uart_tail", "resolve", "run_to", "show_regs",
            "step_to_init", "find_efi_stub", "StepTimeout", "MILESTONES"]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BUILD = os.path.join(HERE, "..", "build")
+BUILD = os.path.join(HERE, "..", "..", "build")
 TFA_OUT = os.path.join(BUILD, "tf-a", "build", "fvp", "release")
 KDIR = os.path.join(BUILD, "linux-6.8.12")
 

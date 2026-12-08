@@ -35,7 +35,7 @@ BASE_DTS_DIR  := $(KERNEL_SRC)/arch/arm64/boot/dts/arm
 BASE_DTB      := $(BASE_DTS_DIR)/$(BASE_DTS_NAME).dtb
 BWA_BASE_DIR  := $(BUILD_DIR)/bwa-base2
 BASE_AXF      := $(BWA_BASE_DIR)/linux-system.axf
-IRIS_PORT     := 7100
+IRIS_PORT     ?= 7100
 
 # --- UEFI boot (default for base / run-base / run-base-debug) ---
 # Same Base RevC board, kernel Image, dtb and rootfs, but booted through
@@ -341,7 +341,7 @@ run-base-shell:
 # cpu.step() on a synchronous one (see doc/README.md).
 # The hint goes to the terminal (/dev/tty), so it shows even when stdout is
 # redirected to a log; with no terminal it falls back to stdout.
-IRIS_HINT = Iris server on port $(IRIS_PORT): the model waits at reset until a client steps it (this is not a hang). Connect from another terminal: $(if $(filter 7100,$(IRIS_PORT)),,IRIS_PORT=$(IRIS_PORT) )ipython3 -i script/Iris_connect.py <this log>
+IRIS_HINT = Iris server on port $(IRIS_PORT): the model waits at reset until a client steps it (this is not a hang). Connect from another terminal: $(if $(filter 7100,$(IRIS_PORT)),,IRIS_PORT=$(IRIS_PORT) )ipython3 -i script/run_base_debug_iris/run_base_debug_iris_connect.py <this log> (script/2_run_base_debug_iris.sh does launch + wait + connect in one)
 SHOW_IRIS_HINT = @msg='$(IRIS_HINT)'; { echo "$$msg" > /dev/tty; } 2>/dev/null || echo "$$msg"
 
 run-base-debug: base

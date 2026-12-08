@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Iris_connect.py — connect to a running FVP_Base_RevC-2xAEMvA started
+"""run_base_debug_iris_connect.py — connect to a running FVP_Base_RevC-2xAEMvA started
 with an Iris server (e.g. `make run-base-debug`, port 7100) and expose
 cpu0/cpu1 as ready-to-use iris.debug targets, halted and waiting.
 
+Layer 1 (bottom) of the run-base-debug Iris scripts.
+Layers (each calls the one below):
+    script/2_run_base_debug_iris.sh     launcher: start/reuse the DUT, wait for its port, run a client
+    run_base_debug_iris_<task>.py       one-shot CLI wrappers (step_to_init, break_tfa, find_efi_stub)
+    run_base_debug_iris_targets.py      "get the model to X" functions
+    run_base_debug_iris_connect.py      Iris connection, cpu0/cpu1, stepping helpers
+    (the .py layers live in script/run_base_debug_iris/)
+
 Run interactively so cpu0/cpu1 stay live in your session; this also loads
-iris_targets (run_to(), show_regs(), step_to_init(), ...) on the same
+run_base_debug_iris_targets (run_to(), show_regs(), step_to_init(), ...) on the same
 connection, and the optional argument is the FVP stdout log for the UART ones:
-    ipython3 -i script/Iris_connect.py [build/run_base_debug.log]
+    ipython3 -i script/run_base_debug_iris/run_base_debug_iris_connect.py [build/run_base_debug.log]
     >>> run_to("bl31_entrypoint"); show_regs()
 
 Or import from your own script:
-    from Iris_connect import model, cpu0, cpu1
+    from run_base_debug_iris_connect import model, cpu0, cpu1
 
 `synchronous=True` is required for cpu0.step()/cpu1.step() (single-
 instruction stepping) to exist at all — see doc/how_to_debug.md.
@@ -18,11 +26,11 @@ instruction stepping) to exist at all — see doc/how_to_debug.md.
 import os
 import sys
 
-# When run as `ipython3 -i script/Iris_connect.py` this file is __main__, so a
-# later `import Iris_connect` (e.g. from iris_targets) would load it AGAIN and
+# When run as `ipython3 -i script/run_base_debug_iris/run_base_debug_iris_connect.py` this file is __main__, so a
+# later `import run_base_debug_iris_connect` (e.g. from run_base_debug_iris_targets) would load it AGAIN and
 # open a second Iris connection. Register this module under its own name first.
-sys.modules.setdefault("Iris_connect", sys.modules[__name__])
-# ...and make this script's folder importable (iris_targets.py lives here),
+sys.modules.setdefault("run_base_debug_iris_connect", sys.modules[__name__])
+# ...and make this script's folder importable (run_base_debug_iris_targets.py lives here),
 # whatever the current directory is.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -33,7 +41,7 @@ sys.path.insert(0, IRIS_PYTHON_PATH)
 
 from iris.debug.Model import NewNetworkModel  # noqa: E402
 
-HOST = "localhost"
+HOST = os.environ.get("IRIS_HOST", "localhost")  # a remote DUT: set IRIS_HOST
 PORT = int(os.environ.get("IRIS_PORT", "7100"))  # match `make ... IRIS_PORT=N`
 SIM_NAME = "FVP_Base_RevC_2xAEMvA"
 
@@ -62,7 +70,7 @@ def resume_all(cpus=CPUS):
     step_all() below for real forward progress. resume_all() only matters
     if you specifically need the execution-state flag itself set (e.g.
     before disconnecting so the core doesn't read as freshly-halted next
-    time) — see 'Closing the session safely' in ../doc/how_to_debug.md."""
+    time) — see 'Closing the session safely' in ../../doc/how_to_debug.md."""
     for cpu in cpus:
         cpu.set_execution_state(True)
 
@@ -120,15 +128,15 @@ def dump_mem(cpu, address, count=16, memory_space=None):
 if __name__ == "__main__":
     # Interactive session: also load the "get to X" helpers (run_to,
     # show_regs, step_to_init, find_efi_stub, uart_tail, ...). Only here, not
-    # at module level: iris_targets itself imports this module, and scripts
-    # that `import Iris_connect` don't need them.
-    from iris_targets import *  # noqa: F401,F403
+    # at module level: run_base_debug_iris_targets itself imports this module, and scripts
+    # that `import run_base_debug_iris_connect` don't need them.
+    from run_base_debug_iris_targets import *  # noqa: F401,F403
     if len(sys.argv) > 1:       # optional: the FVP stdout log, for the UART helpers
         set_uart_log(sys.argv[1])  # noqa: F405
     halt_all()
     print(f"cpu0 PC = {hex(cpu0.get_pc())}")
     print(f"cpu1 PC = {hex(cpu1.get_pc())}")
-    print("cpu0/cpu1 halted and ready. iris_targets loaded: run_to(), show_regs(), "
+    print("cpu0/cpu1 halted and ready. run_base_debug_iris_targets loaded: run_to(), show_regs(), "
           "step_to_init(), find_efi_stub(), uart_tail()"
           + ("" if len(sys.argv) > 1 else "; call set_uart_log(path) for the UART ones")
           + ". model.release() when done.")

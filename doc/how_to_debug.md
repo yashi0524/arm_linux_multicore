@@ -1,24 +1,85 @@
 # How to debug this project
 
 Copied from [`../../arm_bare_metal_multi/doc/how_to_debug.md`](../../arm_bare_metal_multi/doc/how_to_debug.md),
-along with `../script/Iris_connect.py` (unchanged: same model
+along with `../script/run_base_debug_iris/run_base_debug_iris_connect.py` (unchanged: same model
 `FVP_Base_RevC_2xAEMvA`, port 7100, cluster0 cpu0/cpu1). The API notes
 apply as-is. The worked examples (`smc_handler`, the mailbox,
 semihosting `hlt`) come from that bare-metal project and were not re-run here.
 
-Differences for this project:
+## Contents
+
+- [Differences for this project](#differences-for-this-project)
+- [Which run target: run-base, run-base-shell, run-base-debug](#which-run-target-run-base-run-base-shell-run-base-debug)
+  - [Make variables (set on the command line; no Makefile edits)](#make-variables-set-on-the-command-line-no-makefile-edits)
+- [Interactive session: run_base_debug_iris_targets](#interactive-session-run_base_debug_iris_targets)
+- [Debugging TF-A (UEFI flow)](#debugging-tf-a-uefi-flow)
+  - [Crossing BL31 → BL33 (secure → non-secure eret)](#crossing-bl31--bl33-secure--non-secure-eret)
+- [Inspecting firmware state from the UEFI Shell](#inspecting-firmware-state-from-the-uefi-shell)
+- [Debugging the Linux EFI stub](#debugging-the-linux-efi-stub)
+- [Debug options landscape](#debug-options-landscape)
+- [Iris debug API cheat sheet](#iris-debug-api-cheat-sheet)
+  - [Connecting](#connecting)
+  - [Closing the session safely](#closing-the-session-safely)
+  - [Execution control](#execution-control)
+  - [Registers](#registers)
+  - [Memory](#memory)
+  - [Breakpoints / watchpoints](#breakpoints--watchpoints)
+  - [Print debugging](#print-debugging)
+  - [Other](#other)
+
+## Differences for this project
 
 - Iris server: `make run-base-debug` (TF-A + UEFI) or
   `make run-base-bwa-debug` (boot-wrapper). Both connect with
-  `Iris_connect.py`. After connecting, both cores sit at PC 0x0 (BL1 reset
+  `run_base_debug_iris_connect.py`. After connecting, both cores sit at PC 0x0 (BL1 reset
   vector); cpu0 MPIDR is 0x81000000.
+- **Start a session with `script/2_run_base_debug_iris.sh`.** In one terminal it
+  (1) reuses a DUT already listening on `IRIS_HOST:IRIS_PORT`, or launches
+  `make run-base-debug` detached, output in `build/run_base_debug.log`;
+  (2) waits until the port accepts connections; (3) runs the client:
+
+  ```bash
+  script/2_run_base_debug_iris.sh                                # ipython3 -i ..._connect.py <log>
+  script/2_run_base_debug_iris.sh break_tfa 0x88000000 --space Hyp   # a layer-3 script + its args
+  script/2_run_base_debug_iris.sh --status                       # is a DUT up?
+  script/2_run_base_debug_iris.sh --stop                         # stop the local model on IRIS_PORT
+  ```
+
+  The model keeps running after the client exits (left halted), so the next
+  call continues from there; `--stop` ends it. Step 2 matters: a client
+  started right after `make … &` fails with `IrisError: E_connection_refused`
+  (verified 2026-12-08: ipython connected 0.5–0.8 s after `make` started, the
+  Iris port came up after ~1 s). For a DUT that isn't this simulator, set
+  `DUT_LAUNCH` (any command that starts one) or `DUT_LAUNCH=none` (launch
+  nothing, wait for it), plus `IRIS_HOST`/`IRIS_PORT`; `DUT_WAIT_S` (120)
+  bounds the wait. Exit status: the client's, 3 = DUT not reachable, 4 =
+  launch failed. The UART output goes to the log, not the screen: read it
+  with `uart_tail()` or `tail -f build/run_base_debug.log`.
+
+  Doing it by hand instead: two terminals (`make run-base-debug` in one, the
+  client in the other, Ctrl-C stops the model), or one terminal with an
+  explicit wait:
+
+  ```bash
+  make run-base-debug > build/run_base_debug.log 2>&1 &
+  until ss -ltn | grep -q ':7100 '; do sleep 1; done
+  ipython3 -i script/run_base_debug_iris/run_base_debug_iris_connect.py build/run_base_debug.log
+  ```
+- **Script layers** (each calls the one below):
+  `2_run_base_debug_iris.sh` (launcher: start/reuse the DUT, wait) →
+  `run_base_debug_iris_<task>.py` (one-shot CLI wrappers) →
+  `run_base_debug_iris_targets.py` ("get to X" functions) →
+  `run_base_debug_iris_connect.py` (the connection, `cpu0`/`cpu1`). Running
+  `ipython3 -i run_base_debug_iris_connect.py` loads all of layer 2, so the
+  interactive session can do everything the CLI wrappers do. See
+  [Interactive session](#interactive-session-run_base_debug_iris_targets).
 - **`run-base-debug` looks hung, and that's expected.** After the
   `FlashLoader: Loaded …` lines, the model waits at reset and prints
   nothing until an Iris client steps it. Both debug targets print a hint
   line saying so. It goes to the terminal (`/dev/tty`) even when the
   output is redirected to a log, and to stdout when there's no terminal.
 - **Full 2-core boot under Iris (UEFI flow, verified 2026-11-23):**
-  `../script/2_iris_step_to_init.py` steps from reset to `Run /init` with
+  `../script/run_base_debug_iris/run_base_debug_iris_step_to_init.py` steps from reset to `Run /init` with
   `step_interleaved()` and prints each milestone. Results (instructions per core
   between UART checks: 20M, slice: 1M):
 
@@ -45,7 +106,7 @@ Differences for this project:
   stuck forever; `step_interleaved()` re-issues any step that made no
   progress.
 - Target-side output is the kernel's PL011 UART (`bp.pl011_uart0.out_file=-`),
-  which also goes to the FVP's stdout (terminal 1), not semihosting.
+  which also goes to the FVP's stdout (the log, e.g. `build/run_base_debug.log`), not semihosting.
 - The `-debug` targets pass `$(BASE_EXTRA)` like `run-base`, e.g.
   `make run-base-debug BASE_EXTRA="-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE"`
   makes the model exit when the ftrace test finishes.
@@ -70,10 +131,10 @@ Measured 2026-11-23 to 11-30.
 |---|---|---|---|
 | Model runs | free-running | free-running | **halted at reset** until an Iris client steps it (prints the Iris hint line) |
 | After the firmware | `startup.nsh` boots Linux | **Shell waits at `Shell>`**; type `boot.nsh` to boot Linux | `startup.nsh` boots Linux, as far as you step it |
-| Terminals | 1 to watch; typing needs a 2nd: `stty raw -echo; nc localhost 5000; stty sane` | **1**: output and typing in the same terminal (`uart_console.py`) | 2: the model, plus `ipython3 -i script/Iris_connect.py <log>` |
+| Terminals | 1 to watch; typing needs a 2nd: `stty raw -echo; nc localhost 5000; stty sane` | **1**: output and typing in the same terminal (`uart_console.py`) | **1**: `script/2_run_base_debug_iris.sh [task]` (launches or reuses the model, waits, runs the client); or 2 by hand |
 | Typing into UART0 | yes, over port 5000 (one connection only) | yes, in the same terminal | not practical: the model only runs while stepped |
 | Output | stdout (redirect it to keep a log) | `build/run_base_shell.log`; also shown in the terminal | stdout; redirect to a log for `uart_tail()` / `step_to_init()` |
-| How it ends | never: Ctrl-C (or `BASE_EXTRA="-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE"`) | Ctrl-] (Ctrl-C goes to the UART and prints a reminder) | Ctrl-C in the model's terminal; `model.release()` in ipython |
+| How it ends | never: Ctrl-C (or `BASE_EXTRA="-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE"`) | Ctrl-] (Ctrl-C goes to the UART and prints a reminder) | `script/2_run_base_debug_iris.sh --stop` (by hand: Ctrl-C in the model's terminal); `model.release()` in ipython only disconnects |
 | Time to `Run /init` | 16.5 s | 69 s with commands typed (Shell wait + `memmap` + `boot.nsh`) | about 110 s from reset (`run_to` EFI stub 62 s + `step_to_init` 47 s) |
 | EFI stub at `0xf6441578` | yes (normal `startup.nsh`) | not measured free-running; under Iris the same no-boot path loaded it at the same address (see below) | yes, stop there with `run_to(0xf6441578, space="Hyp")` |
 | Use it for | a normal boot; the BusyBox shell; the ftrace test | `memmap`, `map`, `devices`, `dmem` at the UEFI Shell | breakpoints, registers and memory from reset through Linux SMP bring-up |
@@ -118,7 +179,7 @@ Everything a test needs to change goes on the `make` command line, e.g.
 | `UEFI_SHELL_CMDS` | empty | the same | UEFI Shell commands separated by `;`, which `startup.nsh` runs first, e.g. `'map;memmap;dmem 0x88000000 0x40'`. The output lands in the log |
 | `UEFI_CMDLINE` | `dtb=fvp-base-revc-2core.dtb console=ttyAMA0 earlycon=pl011,0x1c090000 root=/dev/vda rootfstype=squashfs ro init=/init` | the same | The kernel command line in `startup.nsh` / `boot.nsh`. Keep `dtb=…`: without it the kernel gets no device tree (ACPI is off) |
 | `BASE_EXTRA` | empty | every `run-base*` target | Extra FVP arguments appended to the command, e.g. `-C bp.pl011_uart0.shutdown_tag=FTRACE_DONE` to exit after the ftrace test |
-| `IRIS_PORT` | `7100` | `run-base-debug`, `run-base-bwa-debug` | The Iris server port. Give `Iris_connect.py` the same value through the environment: `IRIS_PORT=7101 ipython3 -i script/Iris_connect.py <log>`. The hint line includes it |
+| `IRIS_PORT` | `7100` | `run-base-debug`, `run-base-bwa-debug` | The Iris server port. Give `run_base_debug_iris_connect.py` the same value through the environment: `IRIS_PORT=7101 ipython3 -i script/run_base_debug_iris/run_base_debug_iris_connect.py <log>`. The hint line includes it |
 | `SHELL_LOG` | `build/run_base_shell.log` | `run-base-shell` | Where `uart_console.py` writes the model's output |
 
 - **Changing `UEFI_AUTOBOOT`, `UEFI_SHELL_CMDS` or `UEFI_CMDLINE`
@@ -156,24 +217,24 @@ used by the three targets above.
 
 | Script | Arguments |
 |---|---|
-| `Iris_connect.py` | `[uart_log]` (for the UART helpers); env `IRIS_PORT` (default 7100) |
+| `2_run_base_debug_iris.sh` | `[ipython\|<task>\|path.py] [task args…]`, or `--status`, `--stop`; env `IRIS_HOST` (`localhost`), `IRIS_PORT` (7100), `DUT_LAUNCH` (`make run-base-debug`; `none`), `DUT_LOG` (`build/run_base_debug.log`), `DUT_WAIT_S` (120) |
+| `run_base_debug_iris_connect.py` | `[uart_log]` (for the UART helpers); env `IRIS_HOST` (default `localhost`), `IRIS_PORT` (default 7100) |
 | `uart_console.py` | `--log FILE` (required), `--port N` (UART0 telnet port; default: read from the model's `terminal_0: Listening … on port N` line, normally 5000, and the next free port if 5000 is taken), `--host` (`localhost`), `--timeout S` (wait for the port, 60), then `-- <model command>` |
 | `1_run_base_ftrace.sh` | `[log_file] [timeout_s]` (default `build/run_base_ftrace.log`, 1200 s); env `BOOT=uefi\|bwa`; `NOBUILD=1` runs existing binaries only, optionally chosen with `BL1`, `FIP`, `UEFI_DIR`, `ROOTFS_SQFS`, `BASE_AXF` |
-| `2_iris_step_to_init.py` | `<uart_log> [chunk] [slice]` (defaults 20M, 1M instructions) |
-| `3_iris_break_tfa.py` | `<uart_log> [symbol\|0xADDR] [bl1\|bl2\|bl31] [--space NAME] [--step N]` (defaults `bl31_entrypoint`, `bl31`, current space, 1M) |
-| `4_iris_find_efi_stub.py` | `<uart_log>` |
+| `run_base_debug_iris_step_to_init.py` | `<uart_log> [chunk] [slice]` (defaults 20M, 1M instructions) |
+| `run_base_debug_iris_break_tfa.py` | `<uart_log> [symbol\|0xADDR] [bl1\|bl2\|bl31] [--space NAME] [--step N]` (defaults `bl31_entrypoint`, `bl31`, current space, 1M) |
+| `run_base_debug_iris_find_efi_stub.py` | `<uart_log>` |
 
-## Interactive session: `iris_targets`
+## Interactive session: `run_base_debug_iris_targets`
 
-The "get to X" logic lives in `../script/iris_targets.py` as functions on top
-of `Iris_connect`'s connection. The numbered scripts are thin command-line
+The "get to X" logic lives in `../script/run_base_debug_iris/run_base_debug_iris_targets.py` as functions on top
+of `run_base_debug_iris_connect`'s connection (layer 2 of 3). The
+`run_base_debug_iris_<task>.py` scripts (layer 3) are thin command-line
 wrappers around it. In one `ipython3` session you can jump to a target, step
 by hand, then jump on to the next target:
 
 ```python
-# terminal 1: make run-base-debug > build/run_base_debug.log 2>&1
-# terminal 2:
-ipython3 -i script/Iris_connect.py build/run_base_debug.log
+script/2_run_base_debug_iris.sh      # = ipython3 -i script/run_base_debug_iris/run_base_debug_iris_connect.py build/run_base_debug.log
 >>> run_to("bl31_entrypoint"); show_regs()      # TF-A symbol (nm on bl31.elf)
 >>> cpu0.step(count=1); show_regs()             # by hand
 >>> run_to("bl31_main")
@@ -185,32 +246,32 @@ ipython3 -i script/Iris_connect.py build/run_base_debug.log
 
 | Function | Does | CLI wrapper |
 |---|---|---|
-| `run_to(target, space=None, step=1_000_000, image="bl31", progress=10)` | runs cpu0 to a symbol (resolved with `nm` on a TF-A image) or address, using a breakpoint in `space`. Returns `True` if reached; removes the breakpoint. Prints a progress line every `progress` s (0 = off); BL33 → EFI stub entry takes ~62 s | `3_iris_break_tfa.py` |
-| `show_regs(regs=…, code_bytes=16)` | prints registers by name plus the bytes at PC; returns a dict | (part of `3_`) |
-| `step_to_init(stop="Run /init as init process", chunk=20M, slice_=1M, progress=10)` | steps both cores interleaved, printing boot milestones, until `stop` appears on the UART. Only output produced after the call starts counts. Between milestones, prints a progress line (PCs, last UART line) every `progress` s (0 = off); from the EFI stub entry, `/init` takes ~47 s | `2_iris_step_to_init.py` |
-| `find_efi_stub()` | returns `(load_base, entry, symbol)` for the EFI stub; leaves the model past the entry | `4_iris_find_efi_stub.py` |
+| `run_to(target, space=None, step=1_000_000, image="bl31", progress=10)` | runs cpu0 to a symbol (resolved with `nm` on a TF-A image) or address, using a breakpoint in `space`. Returns `True` if reached; removes the breakpoint. Prints a progress line every `progress` s (0 = off); BL33 → EFI stub entry takes ~62 s | `run_base_debug_iris_break_tfa.py` |
+| `show_regs(regs=…, code_bytes=16)` | prints registers by name plus the bytes at PC; returns a dict | (part of `run_base_debug_iris_break_tfa.py`) |
+| `step_to_init(stop="Run /init as init process", chunk=20M, slice_=1M, progress=10)` | steps both cores interleaved, printing boot milestones, until `stop` appears on the UART. Only output produced after the call starts counts. Between milestones, prints a progress line (PCs, last UART line) every `progress` s (0 = off); from the EFI stub entry, `/init` takes ~47 s | `run_base_debug_iris_step_to_init.py` |
+| `find_efi_stub()` | returns `(load_base, entry, symbol)` for the EFI stub; leaves the model past the entry | `run_base_debug_iris_find_efi_stub.py` |
 | `uart_tail(n=4, prefixes=None)` | prints the last UART lines | |
-| `set_uart_log(path)` | where the FVP's stdout is being written (needed by the UART functions); set for you from `Iris_connect.py`'s argument | |
+| `set_uart_log(path)` | where the FVP's stdout is being written (needed by the UART functions); set for you from `run_base_debug_iris_connect.py`'s argument | |
 
-- **Loaded for you when `Iris_connect.py` runs as a script:** its
-  `__main__` block does `from iris_targets import *` and, if given an argument,
-  `set_uart_log(<argument>)`. A plain `import Iris_connect` (as the scripts and
-  `iris_targets` do) doesn't load them, which avoids a circular import. You can
-  still `from iris_targets import *` yourself, e.g. in a plain `ipython3`
+- **Loaded for you when `run_base_debug_iris_connect.py` runs as a script:** its
+  `__main__` block does `from run_base_debug_iris_targets import *` and, if given an argument,
+  `set_uart_log(<argument>)`. A plain `import run_base_debug_iris_connect` (as the scripts and
+  `run_base_debug_iris_targets` do) doesn't load them, which avoids a circular import. You can
+  still `from run_base_debug_iris_targets import *` yourself, e.g. in a plain `ipython3`
   session. Verified 2026-11-23: with no explicit import, `run_to("bl31_entrypoint")`,
   `show_regs()` and `uart_tail()` worked on one connection.
 - **Each call continues from where the model is now**; none of them restarts
   it. A target the model has already passed is never reached: `run_to`
   steps up to 3G instructions, then returns `False`.
-- **Nothing in `iris_targets` disconnects**: call `model.release()`
+- **Nothing in `run_base_debug_iris_targets` disconnects**: call `model.release()`
   yourself. The CLI wrappers release before exiting.
 - **A step that gets no answer raises `StepTimeout`**, e.g. a step of 1 or 2
   across BL31's `eret`. The model is then free-running, so restart it. The
   CLI wrappers turn this into exit status 2.
-- **One connection only.** Under `ipython3 -i`, `Iris_connect.py` runs as
-  `__main__`, so it registers itself as `Iris_connect` so that `iris_targets`
+- **One connection only.** Under `ipython3 -i`, `run_base_debug_iris_connect.py` runs as
+  `__main__`, so it registers itself as `run_base_debug_iris_connect` so that `run_base_debug_iris_targets`
   reuses the same connection instead of opening a second one. Verified
-  2026-11-23: `sys.modules["Iris_connect"] is sys.modules["__main__"]` →
+  2026-11-23: `sys.modules["run_base_debug_iris_connect"] is sys.modules["__main__"]` →
   `True`.
 - Verified 2026-11-23 on one fresh model, in one session: `bl31_entrypoint`
   (16,927,003 instructions) → one manual step (X20 = X0, the first
@@ -219,7 +280,7 @@ ipython3 -i script/Iris_connect.py build/run_base_debug.log
 
 ## Debugging TF-A (UEFI flow)
 
-`../script/3_iris_break_tfa.py <fvp_log> [symbol|0xADDR] [bl1|bl2|bl31] [--space NAME]`
+`../script/run_base_debug_iris/run_base_debug_iris_break_tfa.py <fvp_log> [symbol|0xADDR] [bl1|bl2|bl31] [--space NAME]`
 runs a `run-base-debug` model to a TF-A symbol (or a raw address) and
 leaves cpu0 halted there. It resolves symbols with `nm` from
 `build/tf-a/build/fvp/release/<image>/<image>.elf` (default:
@@ -294,12 +355,12 @@ Verified 2026-11-23:
   if this happens. *Why* the `eret` uses up 2 counts is not known; this is
   measured behaviour only.
 - **To land exactly on BL33 entry, either:**
-  - step **3** from the `eret`: `3_iris_break_tfa.py <log> 0x88000000 --step 3`
+  - step **3** from the `eret`: `run_base_debug_iris_break_tfa.py <log> 0x88000000 --step 3`
     (no breakpoint needed); or
   - set a breakpoint in the target's memory space,
     `cpu0.add_bpt_prog(0x88000000, memory_space="Hyp")`, then
     `cpu0.step(count=100)` (stopped after 1 instruction, at BL33 entry).
-    Script equivalent: `3_iris_break_tfa.py <log> 0x88000000 --space Hyp`.
+    Script equivalent: `run_base_debug_iris_break_tfa.py <log> 0x88000000 --space Hyp`.
 - **A breakpoint in the wrong space never fires.** Set from BL31 without
   `--space`, a breakpoint on `0x88000000` was never hit, even though cpu0
   passed through BL33 and on into Linux (3,000 × 1M steps, `NOT REACHED`).
@@ -431,7 +492,7 @@ it allocates at runtime, so the stub's entry point has no fixed address. Two
 steps, verified 2026-11-23:
 
 1. **Find the address** on one run:
-   `../script/4_iris_find_efi_stub.py <fvp_log>`.
+   `../script/run_base_debug_iris/run_base_debug_iris_find_efi_stub.py <fvp_log>`.
    - It reads `AddressOfEntryPoint` from the `Image` PE header: `0x1af1578`
      = `__efistub_efi_pe_entry`. That's a local symbol, so it's in `nm vmlinux`
      but not in `System.map`.
@@ -443,7 +504,7 @@ steps, verified 2026-11-23:
    - Sampling PCs and matching their bytes against the file does *not* work:
      while the stub prints, cpu0 is almost always inside EDK2's console code.
 2. **Stop there** on a fresh model:
-   `../script/3_iris_break_tfa.py <fvp_log> 0xf6441578 --space Hyp`.
+   `../script/run_base_debug_iris/run_base_debug_iris_break_tfa.py <fvp_log> 0xf6441578 --space Hyp`.
    It hit after 1,870,414,293 instructions, before the stub printed anything.
    The model is deterministic, so the address repeats as long as the firmware,
    `Image` and `startup.nsh` don't change. Find it again after rebuilding any of them.
@@ -482,7 +543,7 @@ What's actually available for debugging on this host, and why the raw
 - **Real GDB-remote-to-bare-metal exists** (`--allow-debug-plugin --plugin GDBRemoteConnection.so`) but isn't bundled with the free AEM FVP download — it's in the separately-licensed "TPIP" add-on.
 - **OS-hosted GDB** (`gdbserver` in a booted Linux guest) is real but needs a running OS — not applicable to raw bare-metal.
 - **Arm Debugger (VS Code extension)** is installed and can attach to an already-running Iris session (`connect_existing_model`), and genuinely connects with the right `--cdb-entry` config — but stops at licensing: the free Keil MDK Community license covers launching it, not obtaining a debug license for an Armv8-A/Armv9 target (Keil MDK is scoped to Cortex-M). A real Cortex-A/Armv9 session through it needs a paid Arm Development Studio-class UBL product.
-- **Net result:** the raw Python `iris.debug` client is the actually-usable free path — `../script/Iris_connect.py` gives you exactly that, ready to go.
+- **Net result:** the raw Python `iris.debug` client is the actually-usable free path — `../script/run_base_debug_iris/run_base_debug_iris_connect.py` gives you exactly that, ready to go.
 
 ## Iris debug API cheat sheet
 
@@ -535,8 +596,8 @@ shell, to stop that too.
 | `cpu.step(count=1, unit='instruction')` | single/multi-step — sync model only, and the *only* real way to advance a synchronous target. **Across BL31's secure → non-secure `eret` it uses up 2 extra counts**: `count` 1 or 2 never completes (cpu0 free-runs), `count=3` lands on BL33 entry (see "Crossing BL31 → BL33" above). **It runs only that one core; every other core stays frozen** — verified 2026-11-23: stepping only `cpu0` from reset to Linux `/init` left `cpu1` at PC `0x0` with nothing retired, and Linux logged `CPU1: failed to come online` after its 5 s timeout. Stepping a powered-off core returns at once without executing anything. A large `count` works fine as a practical "run" — e.g. `cpu.step(count=100000)` drove an entire PSCI CPU_ON handshake to completion in one call in the bare-metal project. **A hit breakpoint stops it early** — verified: `cpu0.step(count=1000)` with `add_bpt_prog(smc_handler)` set returned with PC exactly on `smc_handler`, so step-with-big-count + breakpoint is the GDB `continue` equivalent |
 | `cpu.get_pc()` | current PC |
 | `cpu.get_instruction_count()` | retired-instruction counter (per-target, not cumulative from reset) |
-| `resume_all()` / `halt_all()` / `step_all()` (from `../script/Iris_connect.py`) | one call each to set/step every core — no bulk primitive exists in the Iris API itself; these just loop `(cpu0, cpu1)` for you. `step_all(n)` runs cpu0 for `n`, **then** cpu1 for `n` (sequential, not concurrent). `resume_all()` alone only sets the flag, per the caveat above |
-| `step_interleaved(count, chunk=1_000_000)` (from `../script/Iris_connect.py`) | advances every core by `count`, round-robin in `chunk`-sized slices, so the cores progress together. **Use this for anything SMP** (Linux secondary bring-up, spinlocks, IPIs) |
+| `resume_all()` / `halt_all()` / `step_all()` (from `../script/run_base_debug_iris/run_base_debug_iris_connect.py`) | one call each to set/step every core — no bulk primitive exists in the Iris API itself; these just loop `(cpu0, cpu1)` for you. `step_all(n)` runs cpu0 for `n`, **then** cpu1 for `n` (sequential, not concurrent). `resume_all()` alone only sets the flag, per the caveat above |
+| `step_interleaved(count, chunk=1_000_000)` (from `../script/run_base_debug_iris/run_base_debug_iris_connect.py`) | advances every core by `count`, round-robin in `chunk`-sized slices, so the cores progress together. **Use this for anything SMP** (Linux secondary bring-up, spinlocks, IPIs) |
 
 Quick summary, since the distinction above is easy to miss:
 
@@ -568,7 +629,7 @@ Quick summary, since the distinction above is easy to miss:
 noisy (`bytearray(b'\xa0\x008\xd5')`). For raw hex, either call `.hex()`
 directly on the result (`cpu.read_memory(addr, size=1, count=4).hex()` →
 `'a00038d5'`), or use `dump_mem(cpu, address, count=16)` from
-`../script/Iris_connect.py` for a multi-row `hexdump`-style view with
+`../script/run_base_debug_iris/run_base_debug_iris_connect.py` for a multi-row `hexdump`-style view with
 offsets.
 
 Gotcha we hit directly: some real hardware peripherals (e.g. this FVP's
@@ -593,8 +654,8 @@ Two different output channels — easy to look in the wrong terminal:
 
 | Output | Appears in |
 |---|---|
-| Target-side semihosting (`hlt #0xf000` / `SYS_WRITE0` in `../../arm_bare_metal_multi/src/test.s`) | The FVP's own stdout — the terminal running `make run-base-debug` (terminal 1). **Never** in `ipython3` |
-| Host-side probes (`hex(cpu.get_pc())`, `read_register()`, `dump_mem()`, `print()`) | Your `ipython3` session (terminal 2) |
+| Target-side semihosting (`hlt #0xf000` / `SYS_WRITE0` in `../../arm_bare_metal_multi/src/test.s`) | The FVP's own stdout — `build/run_base_debug.log` when redirected as above (`tail -f` it, or `uart_tail()`). **Never** in `ipython3`'s own output |
+| Host-side probes (`hex(cpu.get_pc())`, `read_register()`, `dump_mem()`, `print()`) | Your `ipython3` session |
 
 Semihosting text appears **exactly when the `hlt` instruction is
 stepped** — verified: "PRIMARY…" was absent from the FVP log while `cpu0`
@@ -613,7 +674,7 @@ cpu0.step(count=1000)                        # stops at the breakpoint
 # ['0xc4000003', '0x81000100', '0x8000100c'] = CPU_ON, cpu1 affinity, secondary_task
 cpu0.remove_bpt(b.number)
 dump_mem(cpu0, 0x80001020, 8)                # mailbox: zeros before handler runs
-# step cpu0 on past the str -> mailbox reads 0c 10 00 80 ...; past the hlt -> "PRIMARY..." in terminal 1
+# step cpu0 on past the str -> mailbox reads 0c 10 00 80 ...; past the hlt -> "PRIMARY..." in the FVP log
 ```
 
 Addresses above are from the current build — re-check with
