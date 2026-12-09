@@ -87,6 +87,7 @@ Kernel `Image` and rootfs are shared by all targets.
 | `doc/run_base_2core_ftrace.log` | reference log from a passing boot-wrapper run |
 | `doc/run_uefi_2core_ftrace.log` | reference log from a passing UEFI run (ANSI escapes stripped) |
 | `doc/claude_codex_collaboration_note.md` | Claude Code / Codex collaboration note: file hierarchy today (tracked/untracked), and the planned artifact/results layout for splitting work between Claude Code (build) and Codex (regression) — design note, partly implemented |
+| `doc/regression_report.md` | regression runs per published bundle, and known issues seen in passing runs (SP804 timer and vexpress-sysreg GPIO `Failed` lines) |
 | `doc/how_to_debug.md` | Iris debug workflow and `iris.debug` API cheat sheet (copied from `../arm_bare_metal_multi`, with notes for this project) |
 
 ## UEFI boot flow (Base RevC default: `run-base`, verified 2026-11-17)
