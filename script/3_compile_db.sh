@@ -1,0 +1,114 @@
+#!/bin/bash
+# Write the clangd compile databases (compile_commands.json) for the code that
+# boots on the Base RevC, one per component, so clangd picks the nearest one:
+#   build/linux-<ver>/  kernel       from kbuild's .cmd files, no rebuild
+#   build/              EDK2         Bear (covers edk2/, edk2-platforms/, Build/)
+#   build/tf-a/         TF-A         Bear
+#   build/bwa-base2/    boot-wrapper Bear
+# and build/.clangd, which drops the GCC-only flags that clang rejects.
+#
+# Bear only records compilers that really run, so these three are rebuilt from
+# clean, but in a temporary copy: the binaries in build/ are not touched (the
+# addresses in doc/how_to_debug.md were measured with them). The copy's paths
+# are then rewritten to build/. Needs about 1.5 GB of free disk while running.
+#
+# Not covered: EDK2 assembly (assembled from a preprocessed .iiii file, which
+# Bear can't map to its .S).
+#
+# Needs bear, and an up-to-date `make base base-bwa`.
+# Usage (from anywhere): script/3_compile_db.sh     (or: make compile-db)
+
+PROJ=$(cd "$(dirname "$0")/.." && pwd)
+source "$PROJ/script/0_env_var_setup.sh"
+set -eo pipefail
+cd "$PROJ"
+unset MAKEFLAGS MAKELEVEL MFLAGS   # when started by `make compile-db`
+
+command -v bear >/dev/null || { echo "bear not found (apt install bear)" >&2; exit 1; }
+
+KERNEL=$(echo "$PROJ"/build/linux-*/)
+KERNEL=${KERNEL%/}
+EDK2_FD=Build/ArmVExpress-FVP-AArch64/RELEASE_GCC/FV/FVP_AARCH64_EFI.fd
+
+# The temporary build uses the real kernel Image and dtb. If they were stale,
+# make would rebuild them in place, so stop instead.
+for f in "$KERNEL/arch/arm64/boot/Image" "$KERNEL/arch/arm64/boot/dts/arm/fvp-base-revc-2core.dtb"; do
+    make -q "${f#"$PROJ/"}" >/dev/null 2>&1 || { echo "not up to date: ${f#"$PROJ/"}; run 'make base base-bwa' first" >&2; exit 1; }
+done
+for f in "$EDK2_FD" tf-a/build/fvp/release/fip.bin bwa-base2/linux-system.axf; do
+    [ -e "build/$f" ] || { echo "missing: build/$f; run 'make base base-bwa' first" >&2; exit 1; }
+done
+
+TMP=$(mktemp -d "$PROJ/build/.compile_db.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+B=$TMP/build
+mkdir "$B"
+echo "copying sources to ${TMP#"$PROJ/"} ..."
+cp -a Makefile dts "$TMP/"
+ln -s "$KERNEL" "$KERNEL.tar.xz" "$B/"
+cp -a build/edk2 build/edk2-platforms build/tf-a build/bwa build/bwa-base2 "$B/"
+rm -rf "$B/tf-a/build" "$B/edk2/Conf/.cache"
+make -C "$B/bwa-base2" clean >/dev/null 2>&1
+
+# capture <name> <make target>: build it in the copy, with the Makefile's own
+# recipe, and leave the rewritten database in $TMP/<name>.json.
+# The copy is laid out like this project so that no make variable has to be
+# overridden: `make BUILD_DIR=...` would leak into EDK2's generated makefiles,
+# which use that name too ("No rule to make target .../ArmArchTimerLib.lib").
+capture() {
+    echo "building $1 under Bear (log: build/compile_db_$1.log) ..."
+    bear --output "$TMP/$1.json" -- make -C "$TMP" "build/$2" >"build/compile_db_$1.log" 2>&1 \
+        || { echo "$1 build failed; see build/compile_db_$1.log" >&2; exit 1; }
+    # EDK2 moves long flag lists into @.../cc_resp.txt, which would vanish with
+    # the copy (its longer paths trigger more of them than build/ has), so
+    # inline them; then point the copy's paths at build/.
+    python3 - "$TMP/$1.json" "$B" "$PROJ/build" <<'PY'
+import json, re, shlex, sys
+path, old, new = sys.argv[1:]
+db = json.load(open(path))
+for e in db:
+    args = []
+    for a in e["arguments"]:
+        args += shlex.split(open(a[1:]).read()) if a.startswith("@") else [a]
+    e["arguments"] = args
+text = re.sub(re.escape(old) + r'(?=[/"])', lambda m: new, json.dumps(db, indent=1))
+open(path, "w").write(text)
+PY
+}
+capture edk2 "$EDK2_FD"
+capture tf-a "tf-a/build/fvp/release/fip.bin"
+capture bwa  "bwa-base2/linux-system.axf"
+
+echo "kernel: reading .cmd files ..."
+python3 "$KERNEL/scripts/clang-tools/gen_compile_commands.py" -d "$KERNEL" -o "$TMP/linux.json"
+
+# Every entry must name a file that exists in build/; none may refer to the
+# copy or still use a response file.
+python3 - "$TMP" <<'PY'
+import json, os, sys
+tmp = sys.argv[1]
+bad = False
+for name in ("linux", "edk2", "tf-a", "bwa"):
+    text = open(f"{tmp}/{name}.json").read()
+    db = json.loads(text)
+    missing = [e["file"] for e in db
+               if not os.path.exists(os.path.join(e["directory"], e["file"]))]
+    resp = sum(a.startswith("@") for e in db for a in e.get("arguments", []))
+    print(f"  {name}: {len(db)} entries, {len(missing)} missing files")
+    if not db or missing or resp or tmp in text:
+        bad = True
+        print("\n".join(missing[:5]), file=sys.stderr)
+sys.exit("bad database, nothing installed" if bad else 0)
+PY
+
+mv "$TMP/linux.json" "$KERNEL/compile_commands.json"
+mv "$TMP/edk2.json"  build/compile_commands.json
+mv "$TMP/tf-a.json"  build/tf-a/compile_commands.json
+mv "$TMP/bwa.json"   build/bwa-base2/compile_commands.json
+
+cat >build/.clangd <<'Y'
+# Generated by script/3_compile_db.sh: GCC-only flags that clang rejects.
+CompileFlags:
+  Remove: [-mabi=lp64, -fno-allow-store-data-races, -fconserve-stack, -femit-struct-debug-baseonly]
+Y
+echo "done: compile_commands.json in build/, ${KERNEL#"$PROJ/"}/, build/tf-a/, build/bwa-base2/"

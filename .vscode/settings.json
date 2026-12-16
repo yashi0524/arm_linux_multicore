@@ -1,0 +1,5 @@
+{
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "clangd.path": "/usr/bin/clangd",
+  "clangd.arguments": ["--background-index", "-j=1", "--pch-storage=disk"]
+}

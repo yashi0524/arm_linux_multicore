@@ -355,6 +355,11 @@ run-base-bwa-debug: base-bwa
 	$(SHOW_IRIS_HINT)
 	FVP_Base_RevC-2xAEMvA $(BASE_BWA_FVP_ARGS) -I --iris-port $(IRIS_PORT) $(BASE_EXTRA)
 
+# clangd databases (compile_commands.json) for the kernel, EDK2, TF-A and
+# boot-wrapper. Rebuilds in a temporary copy; build/'s binaries stay as is.
+compile-db:
+	script/3_compile_db.sh
+
 clean:
 	rm -f $(DTB) $(ROOTFS_SQFS) $(AXF) $(BASE_DTB) $(BASE_AXF)
 	rm -rf $(UEFI_DIR)
@@ -362,4 +367,4 @@ clean:
 distclean: clean
 	rm -rf $(BUILD_DIR)
 
-.PHONY: all base base-bwa run run-base run-base-only run-base-bwa-only run-base-shell run-base-debug run-base-bwa run-base-bwa-debug clean distclean FORCE
+.PHONY: all base base-bwa run run-base run-base-only run-base-bwa-only run-base-shell run-base-debug run-base-bwa run-base-bwa-debug compile-db clean distclean FORCE
